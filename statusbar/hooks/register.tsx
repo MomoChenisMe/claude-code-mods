@@ -3,7 +3,15 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Armed, RateLimit, Usage } from '../types'
 
-const EMPTY: Usage = { model: '', effort: null, contextPercent: null, rateLimits: [], fable: null }
+const EMPTY: Usage = {
+  model: '',
+  effort: null,
+  contextPercent: null,
+  rateLimits: [],
+  fable: null,
+  session: null,
+  hasFiveHour: null,
+}
 const usage = atom({ plugin: 'statusbar', key: 'usage' } as const, EMPTY)
 // 等第二次按下的 compact／clear 鈕；null 是兩顆都沒按。
 const armed = atom({ plugin: 'statusbar', key: 'armed' } as const, null as Armed | null)
@@ -66,31 +74,58 @@ export const pickerChange = (text: string) => {
   return effort !== undefined || text.includes('Set model to') ? { effort } : null
 }
 
-// `claude -p /usage` 裡的「Current week (Fable): 17% used · resets Oct 11 at 4:59am (Asia/Taipei)」；
-// 重置時間是本機時區。沒有這一列（帳號沒有 Fable 額度）回 null。
-export const fableUsage = (text: string, now: Date): RateLimit | null => {
+// `claude -p /usage` 裡的一列，例如「Current week (Fable): 17% used · resets Oct 11 at 4:59am (Asia/Taipei)」；
+// 重置時間是本機時區，不在今年時多一個年份（`Jan 2, 2027 at 5am`）。沒有這一列回 null。
+const usageRow = (text: string, title: string, kind: string, now: Date): RateLimit | null => {
+  const escaped = title.replace(/[()]/g, '\\$&')
   const m = text.match(
-    /^Current week \(Fable\): ([\d.]+)% used(?: · resets (\w{3}) (\d{1,2}) at (\d{1,2})(?::(\d{2}))?(am|pm))?/m,
+    new RegExp(
+      `^${escaped}: ([\\d.]+)% used(?: · resets (\\w{3}) (\\d{1,2})(?:, (\\d{4}))? at (\\d{1,2})(?::(\\d{2}))?(am|pm))?`,
+      'm',
+    ),
   )
   if (m === null) {
     return null
   }
-  const [, pct, month, day, hour, minute, half] = m
+  const [, pct, month, day, year, hour, minute, half] = m
   if (month === undefined) {
-    return { kind: 'fable', percentUsed: Number(pct) }
+    return { kind, percentUsed: Number(pct) }
   }
   const at = new Date(
-    now.getFullYear(),
+    year === undefined ? now.getFullYear() : Number(year),
     MONTHS.indexOf(month),
     Number(day),
     (Number(hour) % 12) + (half === 'pm' ? 12 : 0),
     Number(minute ?? 0),
   )
-  // 十二月看到一月的重置日：跨年。
-  if (now.getTime() - at.getTime() > 86_400_000) {
+  // 沒寫年份，十二月卻看到一月的重置日：跨年。
+  if (year === undefined && now.getTime() - at.getTime() > 86_400_000) {
     at.setFullYear(at.getFullYear() + 1)
   }
-  return { kind: 'fable', percentUsed: Number(pct), resetsAt: at.toISOString() }
+  return { kind, percentUsed: Number(pct), resetsAt: at.toISOString() }
+}
+
+// 帳號沒有 Fable 額度時沒有這一列。
+export const fableUsage = (text: string, now: Date) => usageRow(text, 'Current week (Fable)', 'fable', now)
+
+// 5 小時額度那一列；方案沒有 5 小時額度（Ultra）時沒有。
+export const sessionUsage = (text: string, now: Date) => usageRow(text, 'Current session', 'five_hour', now)
+
+// 方案有沒有 5 小時額度：有 Current session 列就是有。讀得到每週用量卻沒有那一列，才算沒有；
+// 兩列都沒有（沒登入、API key、`/usage` 改了說法）回 null，不下判斷。
+export const planHasFiveHour = (text: string) =>
+  /^Current session: /m.test(text) ? true : /^Current week \(all models\): /m.test(text) ? false : null
+
+// 引擎回報的 5 小時額度；沒有就用 `/usage` 讀到的。重置時間過了，那一段已經結束，用量是 0。
+export const fiveHourUsage = (u: Pick<Usage, 'rateLimits' | 'session'>, now: number): RateLimit | null => {
+  const fromEngine = u.rateLimits.find(one => one.kind === 'five_hour')
+  if (fromEngine !== undefined) {
+    return fromEngine
+  }
+  const fromUsage = u.session ?? null
+  return fromUsage?.resetsAt !== undefined && Date.parse(fromUsage.resetsAt) <= now
+    ? { kind: 'five_hour', percentUsed: 0 }
+    : fromUsage
 }
 
 // 和在輸入框打 `/<command>` 一樣：記進對話，模型回覆中則排隊等這一輪結束。
@@ -152,6 +187,7 @@ const refresh = async ($: EngineInterface, contextTokens?: number) => {
     contextPercent: percent ?? null,
     rateLimits: measured.rateLimits,
   }))
+  await noteEngineFiveHour($, measured.rateLimits)
   if (percent === undefined) {
     await estimateContext($, window)
   }
@@ -180,27 +216,64 @@ const estimateContext = async ($: EngineInterface, window: number) => {
   }
 }
 
-// 引擎只回報 five_hour、seven_day；Fable 的週用量只在 `/usage`，借 `claude -p /usage` 讀。
-// 一次約 2～4 秒、不呼叫模型，所以背景跑、最多每 5 分鐘一次。`claude -p` 也會載入這個
-// mod，只在互動 session 讀，免得一路生下去。
-const FABLE_EVERY_MS = 5 * 60 * 1000
-let interactive = false
-let fableReadAt = 0
+// 方案有沒有 5 小時額度，記在 $.store 跨 session 保留：開 session 時 `/usage` 還要 2～4 秒才讀完，
+// 這段時間照上次的判斷畫，Ultra 不會先閃出一格空的 5h。
+const PLAN_KEY = 'hasFiveHour'
 
-const refreshFable = async ($: EngineInterface) => {
-  if (!interactive || Date.now() - fableReadAt < FABLE_EVERY_MS) {
+const recallPlan = async ($: EngineInterface) => {
+  const stored = await $.store.get(PLAN_KEY).catch(() => undefined)
+  if (typeof stored === 'boolean') {
+    await update($, usage, u => ((u.hasFiveHour ?? null) === null ? { ...u, hasFiveHour: stored } : u))
+  }
+}
+
+const rememberPlan = async ($: EngineInterface, hasFiveHour: boolean) => {
+  let changed = false
+  await update($, usage, u => {
+    changed = u.hasFiveHour !== hasFiveHour
+    return changed ? { ...u, hasFiveHour } : u
+  })
+  if (changed) {
+    await $.store.set(PLAN_KEY, hasFiveHour).catch(() => undefined)
+  }
+}
+
+// 引擎回報 five_hour 就是有 5 小時額度。反過來不成立：重置時間過了（閒置超過 5 小時）或第一次
+// 回覆前，引擎也不會給 five_hour，所以「沒有」只聽 `/usage` 的。
+const noteEngineFiveHour = async ($: EngineInterface, rateLimits: readonly RateLimit[]) => {
+  if (rateLimits.some(one => one.kind === 'five_hour')) {
+    await rememberPlan($, true)
+  }
+}
+
+// 引擎只回報 five_hour、seven_day，而且 five_hour 只在那一段 5 小時還沒結束時才有；Fable 的週用量
+// 與方案有沒有 5 小時額度只在 `/usage`，借 `claude -p /usage` 讀。一次約 2～4 秒、不呼叫模型，
+// 所以背景跑、最多每 5 分鐘一次。`claude -p` 也會載入這個 mod，只在互動 session 讀，免得一路生下去。
+const USAGE_EVERY_MS = 5 * 60 * 1000
+let interactive = false
+let usageReadAt = 0
+
+const refreshUsage = async ($: EngineInterface) => {
+  if (!interactive || Date.now() - usageReadAt < USAGE_EVERY_MS) {
     return
   }
-  fableReadAt = Date.now()
+  usageReadAt = Date.now()
   try {
     const { stdout } = await $.process.run(
       ['claude', '-p', '/usage', '--no-session-persistence', '--strict-mcp-config'],
       { timeoutMs: 20_000 },
     )
-    const fable = fableUsage(stdout, new Date())
-    await update($, usage, u => ({ ...u, fable }))
+    const now = new Date()
+    const fable = fableUsage(stdout, now)
+    const session = sessionUsage(stdout, now)
+    const latest = await update($, usage, u => ({ ...u, fable, session }))
+    const plan = planHasFiveHour(stdout)
+    // 引擎剛回報過 five_hour，就不因為 `/usage` 少了那一列而藏起來。
+    if (plan === true || (plan === false && !latest.rateLimits.some(one => one.kind === 'five_hour'))) {
+      await rememberPlan($, plan)
+    }
   } catch {
-    // 找不到 claude 或逾時：Fable 維持上一次的值，5 分鐘後再試。
+    // 找不到 claude 或逾時：維持上一次的值，5 分鐘後再試。
   }
 }
 
@@ -210,8 +283,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive
+    await recallPlan($)
     await refresh($)
-    void refreshFable($)
+    void refreshUsage($)
 
     return next(e)
   })
@@ -220,9 +294,10 @@ export const register: Register = (on, options) => {
   // 模型、effort 與用量會空白到第一輪對話結束。
   on('classic.SessionStart', async ($, e, next) => {
     if (e.source === 'clear' || e.source === 'resume') {
+      await recallPlan($)
       await refresh($, e.context_tokens)
-      fableReadAt = 0
-      void refreshFable($)
+      usageReadAt = 0
+      void refreshUsage($)
     }
 
     return next(e)
@@ -246,7 +321,8 @@ export const register: Register = (on, options) => {
       contextPercent: e.context.percent ?? u.contextPercent,
       rateLimits: e.rateLimits,
     }))
-    void refreshFable($)
+    await noteEngineFiveHour($, e.rateLimits)
+    void refreshUsage($)
 
     return next(e)
   })
@@ -355,8 +431,10 @@ export const register: Register = (on, options) => {
     const resets = (r: RateLimit | null | undefined, when: (d: Date) => string) =>
       r?.resetsAt !== undefined && <Text dimColor>{` ↻${when(new Date(r.resetsAt))}`}</Text>
 
-    const fiveHour = u.rateLimits.find(one => one.kind === 'five_hour')
+    const fiveHour = fiveHourUsage(u, Date.now())
     const sevenDay = u.rateLimits.find(one => one.kind === 'seven_day')
+    // 方案沒有 5 小時額度（Ultra）時不畫 5h；還不知道時照有額度畫。
+    const showFiveHour = fiveHour !== null || u.hasFiveHour !== false
 
     const modelPill = (
       <Box>
@@ -371,8 +449,8 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    // 滑鼠移到四顆鈕上，鈕的右邊浮出反白的名稱標籤，像工具提示一樣暫時蓋在 5h 那一欄上，
-    // 不推擠版面。後畫的元素蓋在先畫的上面，所以標籤放在整列最後、位置用前面的寬度算：
+    // 滑鼠移到四顆鈕上，鈕的右邊浮出反白的名稱標籤，像工具提示一樣暫時蓋在 5h 那一欄上（沒有 5h
+    // 時是空的），不推擠版面。後畫的元素蓋在先畫的上面，所以標籤放在整列最後、位置用前面的寬度算：
     // 寬版先是模型／effort 那一欄與 3 格間隔，ctx 列是「ctx 」、進度條、百分比膠囊；窄版的 ctx
     // 列在模型下面那一列，只有放進標籤的膠囊。再空一格才是鈕。四個標籤補到一樣寬，每個都整個
     // 蓋住「5h」，不會露出半個字。有一顆在等確認時不浮出，免得和 `compact?` 疊在一起。
@@ -399,8 +477,8 @@ export const register: Register = (on, options) => {
       hoverLabel('hint:erase', 'clear input'),
     ]
 
-    // 用量的配對：短期的 ctx／5h 一列，每週的 7d／Fable 一列。終端機太窄時，5h、Fable
-    // 那欄從尾巴截斷。
+    // 用量的配對：短期的 ctx／5h 一列，每週的 7d／Fable 一列。沒有 5h 時那一格空著，Fable 仍和 7d
+    // 同一列。終端機太窄時，5h、Fable 那欄從尾巴截斷。
     const ctxRow = (
       <Box>
         {gauge('ctx', ctxPercent, 10)}
@@ -413,11 +491,13 @@ export const register: Register = (on, options) => {
         {resets(sevenDay, dayHhmm)}
       </Text>
     )
-    const fiveHourRow = (
+    const fiveHourRow = showFiveHour ? (
       <Text wrap="truncate-end">
         {gauge(u.fable === null ? '5h' : '5h   ', fiveHour?.percentUsed ?? null, 8)}
         {resets(fiveHour, hhmm)}
       </Text>
+    ) : (
+      <Text> </Text>
     )
     const fableRow = u.fable !== null && (
       <Text wrap="truncate-end">
@@ -455,10 +535,12 @@ export const register: Register = (on, options) => {
               {ctxRow}
               {sevenDayRow}
             </Box>
-            <Box flexDirection="column">
-              {fiveHourRow}
-              {fableRow}
-            </Box>
+            {(showFiveHour || fableRow) && (
+              <Box flexDirection="column">
+                {fiveHourRow}
+                {fableRow}
+              </Box>
+            )}
             {hoverLabels}
           </Box>
         )}

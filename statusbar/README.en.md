@@ -13,7 +13,7 @@ It adds two status rows under the Claude Code prompt (three in a narrow terminal
 ```
 
 - **Model and effort**: pills. The model pill is gray. The effort pill has the color of its level: low green, medium yellow, high orange, xhigh and max red. A press on the ▾ after a pill does what `/model` or `/effort` typed in the prompt does: it opens the picker. The pills change at once after a pick.
-- **ctx**: how much of the context window the conversation uses. After a session starts, after `/clear` and after a compact, Claude Code has no figure until the model's first reply. Until then, the pill shows a local estimate: what the system prompt, the tools, the memory files and the conversation already use. The estimate sends no request and makes no model call. After the reply, the pill shows the real figure. A conversation brought back with `/resume` shows the real figure from its last reply. Four buttons follow the percentage after one space. When the mouse is on a button, a label with its name shows next to it in inverted colors; the label covers the 5h column until the mouse moves away:
+- **ctx**: how much of the context window the conversation uses. After a session starts, after `/clear` and after a compact, Claude Code has no figure until the model's first reply. Until then, the pill shows a local estimate: what the system prompt, the tools, the memory files and the conversation already use. The estimate sends no request and makes no model call. After the reply, the pill shows the real figure. A conversation brought back with `/resume` shows the real figure from its last reply. Four buttons follow the percentage after one space. When the mouse is on a button, a label with its name shows next to it in inverted colors; the label covers the place of the 5h column until the mouse moves away:
   - `↓` does what `/compact` typed in the prompt does; while the model replies, it waits for the turn to end.
   - `→` does what typing `繼續工作` ("continue working" in Chinese) and Enter in the prompt does, on one press; while the model replies, it waits for the turn to end.
   - `×` does what `/clear` does.
@@ -21,6 +21,14 @@ It adds two status rows under the Claude Code prompt (three in a narrow terminal
   - `↓` and `×` change the whole conversation, and `⌫` discards what you typed, so each needs two presses, to prevent an accidental press: the first press changes it to `↓ compact?`, `× clear?` or `⌫ clear input?`, and a second press on the same button within 3 seconds does the action. Otherwise it changes back.
 - The glyphs split the work: `▾` opens a picker; `→` tells the model to go on; `↓` (press down) and `×` (clear away) act on the conversation; `⌫` (erase) acts only on the prompt box.
 - **5h and 7d**: the 5-hour and weekly usage limits, followed by the reset time. Only subscription accounts have them.
+  - When the plan has no 5-hour limit (such as Ultra), 5h does not show. Its place stays empty, and Fable stays in the row with 7d:
+
+    ```
+     Opus 5.5 ▾   ctx ▰▰▱▱▱▱▱▱▱▱  24%  ↓ → × ⌫
+     xhigh ▾      7d  ▰▰▰▰▱▱▱▱▱▱  35%  ↻Sun 05:00   Fable ▰▱▱▱▱▱▱▱  17%  ↻Sun 05:00
+    ```
+
+  - When the plan has a 5-hour limit, Claude Code gives no 5h figure after more than 5 idle hours, or before the first reply of a session. Then 5h shows the figure that `/usage` reads, which is usually 0% when idle.
 - **Fable**: the weekly Fable usage, followed by the reset time. It shows only when the account has a Fable limit.
 - Each bar has the color of its level: below 50% green, below 75% yellow, below 90% orange, else red. Each percentage pill has this background: below 50% blue, below 75% rose, else red.
 - The percentage pills always have white text on a dark background. They do not follow the theme.
@@ -59,7 +67,8 @@ It is not the `statusLine` setting in settings.json, and the two can show togeth
 - The text that `→` sends, `繼續工作`, is fixed Chinese. You cannot change it, and it does not follow the language setting.
 - For the 3 seconds while a button waits for the second press, the name after it pushes the right column to the right (about 6 cells for `compact?`, about 10 cells for `clear input?`). The column moves back after the press or the timeout.
 - ▾ is a small glyph next to a pill, not the pill: a mod button cannot set its text color, so a white-text pill can only be text.
-- Claude Code does not give the Fable usage to mods, so statusbar runs `claude -p /usage` in the background to read it: once when the session starts, then at most once every 5 minutes. Each run takes about 2 to 4 seconds and makes no model call. Thus the Fable number can be up to 5 minutes old.
+- Claude Code does not tell mods the Fable usage or whether the plan has a 5-hour limit, so statusbar runs `claude -p /usage` in the background to read them: once when the session starts, then at most once every 5 minutes. Each run takes about 2 to 4 seconds and makes no model call. Thus the Fable number can be up to 5 minutes old.
+- statusbar keeps whether the plan has a 5-hour limit. In the next session, it draws the same way before `/usage` is read. After a plan change, it takes up to 5 minutes to follow.
 - After `/model`, the model name changes at once. The `/model` output has no effort, so the effort pill changes when you send the next message.
 - The effort comes from the English output of `/effort`, `Set effort level to …`. If Claude Code changes this text, the effort pill changes when you send the next message.
 

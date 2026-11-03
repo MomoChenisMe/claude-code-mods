@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "statusbar",
-      "description": "Status rows under the prompt: model and effort pills, and context, 5-hour, 7-day and Fable usage bars",
+      "description": "Status rows under the prompt: model and effort pills, and context, 7-day, Fable and (on plans that have one) 5-hour usage bars",
       "source": "./statusbar"
     },
     {
