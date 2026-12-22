@@ -4,9 +4,11 @@ import type { EngineInterface, Register, RenderElement, RenderViewport, ResolveI
 import type { Agent, Header, Turn, View } from '../types'
 
 import { noticeOf, senderOf, STATUS } from './agents'
-import { addNote, addRow, duration, endTurn, fit, groupOf, startTurn, textKey, views } from './turns'
+import { addNote, addRow, duration, endTurn, fit, groupOf, KEEP, startTurn, textKey, views } from './turns'
 
+// 做完的輪次，與進行中的那一輪。每記一列都要重寫一次那個值，分開放才不會對話越長、每一列越慢。
 export const turns = atom({ plugin: 'tidy', key: 'turns' } as const, [] as Turn[])
+const current = atom({ plugin: 'tidy', key: 'current' } as const, null as Turn | null)
 // 按「›」展開的過程（每段以它第一列的 id 記）。
 export const expanded = atom({ plugin: 'tidy', key: 'expanded' } as const, [] as string[])
 // 每一列自己的畫法。畫面只讀這一份，所以新增一列時只有變了的列重畫，長對話也不會拖慢。
@@ -30,21 +32,46 @@ const paint = async ($: EngineInterface, before: Record<string, View>, after: Re
   }
 }
 
-// 改輪次表，再把有變的輪次重新算一次各列畫法。
-const change = async ($: EngineInterface, fn: (all: Turn[]) => Turn[]) => {
-  let before: Turn[] = []
-  let after: Turn[] = []
-  await update($, turns, all => {
-    before = all
-    after = fn(all)
-    return after
-  })
+// 記帳、每秒的計時與按鈕都是「先讀、再算、再寫好幾列」，中間隔著好幾次等待。讓它們排隊一件一件做，
+// 免得較早讀到的舊畫法蓋掉較新的（例如這一輪已經結束，標頭又被計時寫回「處理中」）。
+let queue: Promise<unknown> = Promise.resolve()
+
+const inOrder = <T,>(work: () => Promise<T>): Promise<T> => {
+  const done = queue.then(work)
+  queue = done.catch(() => undefined)
+  return done
+}
+
+// 重新算一次一輪裡各列的畫法。
+const repaint = async ($: EngineInterface, before: Turn | null, after: Turn) => {
   const [open, now] = await Promise.all([read($, expanded), $.clock.now()])
-  for (const turn of after) {
-    const old = before.find(t => t.id === turn.id)
-    if (old !== turn) {
-      await paint($, old === undefined ? {} : views(old, open, now), views(turn, open, now))
+  await paint($, before === null ? {} : views(before, open, now), views(after, open, now))
+}
+
+// 在進行中的那一輪記一列；沒有進行中的輪次，或這一列不必記，就什麼都不寫。
+const record = ($: EngineInterface, fn: (turn: Turn[]) => Turn[]) =>
+  inOrder(async () => {
+    const before = await read($, current)
+    const after = before === null ? null : fn([before])[0]!
+    if (after !== null && after !== before) {
+      await update($, current, () => after)
+      await repaint($, before, after)
     }
+  })
+
+// 把一輪移到做完的那張表。超過保留輪數、被移出表的輪次改回照原樣畫：表裡沒有它，標頭就點不開了。
+const finish = async ($: EngineInterface, turn: Turn, durationMs: number) => {
+  const ended = endTurn([turn], turn.id, durationMs)[0]!
+  let gone: Turn[] = []
+  await update($, turns, all => {
+    const next = [...all, ended]
+    gone = next.slice(0, -KEEP)
+    return next.slice(-KEEP)
+  })
+  await update($, current, () => null)
+  await repaint($, turn, ended)
+  for (const id of gone.flatMap(one => Object.keys(views(one, [])))) {
+    await update($, memberOf(view, { requestId: id }), () => null)
   }
 }
 
@@ -53,16 +80,17 @@ const change = async ($: EngineInterface, fn: (all: Turn[]) => Turn[]) => {
 let ticker: Timer | null = null
 let ticked = 0
 
-const tick = async ($: EngineInterface) => {
-  const current = (await read($, turns)).at(-1)
-  if (current === undefined || current.durationMs !== null) {
-    stopTicking()
-    return
-  }
-  const [open, now] = await Promise.all([read($, expanded), $.clock.now()])
-  await paint($, views(current, open, ticked), views(current, open, now))
-  ticked = now
-}
+const tick = ($: EngineInterface) =>
+  inOrder(async () => {
+    const turn = await read($, current)
+    if (turn === null) {
+      stopTicking()
+      return
+    }
+    const [open, now] = await Promise.all([read($, expanded), $.clock.now()])
+    await paint($, views(turn, open, ticked), views(turn, open, now))
+    ticked = now
+  })
 
 const startTicking = async ($: EngineInterface) => {
   if (ticker === null) {
@@ -76,20 +104,26 @@ const stopTicking = () => {
   ticker = null
 }
 
-const toggle = async ($: EngineInterface, group: string) => {
-  let before: string[] = []
-  let after: string[] = []
-  await update($, expanded, ids => {
-    before = ids
-    after = ids.includes(group) ? ids.filter(one => one !== group) : [...ids, group]
-    return after
-  })
-  const turn = (await read($, turns)).find(t => t.rows.some(r => groupOf(r) === group))
-  if (turn !== undefined) {
-    const now = await $.clock.now()
-    await paint($, views(turn, before, now), views(turn, after, now))
-  }
+const allTurns = async ($: EngineInterface) => {
+  const [done, running] = await Promise.all([read($, turns), read($, current)])
+  return running === null ? done : [...done, running]
 }
+
+const toggle = ($: EngineInterface, group: string) =>
+  inOrder(async () => {
+    let before: string[] = []
+    let after: string[] = []
+    await update($, expanded, ids => {
+      before = ids
+      after = ids.includes(group) ? ids.filter(one => one !== group) : [...ids, group]
+      return after
+    })
+    const turn = (await allTurns($)).find(t => t.rows.some(r => groupOf(r) === group))
+    if (turn !== undefined) {
+      const now = await $.clock.now()
+      await paint($, views(turn, before, now), views(turn, after, now))
+    }
+  })
 
 // 浮動列：展開中的一段，標頭捲出畫面、內容還在畫面上時，輸入框上方畫一列「⌄ 處理了 … · ⌃ 收起」，不用捲回去就
 // 能收起。每一列露出多少只在畫它的時候知道（捲動時，畫面邊緣的列會重畫），畫面 hook 又不能寫 $.state，所以記在
@@ -135,6 +169,32 @@ const track = ($: EngineInterface, e: Drawn, site: string, view: View | null, on
 const unstick = async ($: EngineInterface, at: NonNullable<typeof stuck>) => {
   await toggle($, at.group)
   await $.ui.scroll({ to: { requestId: at.requestId } }).catch(() => undefined)
+}
+
+// 引擎用 isExpanded 標「完整畫出這一列」，有兩種來源，props 看起來一樣：
+// - ctrl+o 的完整紀錄與 --verbose：照原樣畫，什麼都不收。
+// - 在對話畫面點開一列（被截斷的輸出、一組工具呼叫）：它還是那一段過程的一列，標頭要留著，收起那一段時要跟著收。
+// 點得到的列一定在展開中的段裡，所以記下在展開的段裡看過的；沒看過、又在收起來的段裡，就是完整紀錄。
+// 一組工具呼叫（ToolGroup）點開後，裡面每個呼叫會再各畫一列 ToolUse；標頭與縮排已經由那一組畫了，也照原樣。
+const clicked = new Set<string>()
+const unfolded = new Set<string>()
+
+const isFullRow = (site: string, id: string, view: View | null, isExpanded: boolean | undefined) => {
+  const row = `${site}:${id}`
+  if (isExpanded !== true) {
+    clicked.delete(row)
+    return false
+  }
+  if (site !== 'ToolGroup' && unfolded.has(id)) {
+    return true
+  }
+  if (view === null || view.kind === 'answer') {
+    return false
+  }
+  if (view.isOpen) {
+    clicked.add(row)
+  }
+  return !view.isOpen && !clicked.has(row)
 }
 
 // 過程裡的一列（含工具結果、執行中的「ctrl+b 放到背景」提示）：收起來時藏起來，展開時照原樣、
@@ -255,22 +315,37 @@ const card = async ($: EngineInterface, e: Drawn, report: string, name: string |
 
 export const register: Register = on => {
   // 重新載入 mod（/reload-plugins）時輪次表還在，照它把各列畫法補回來；還在進行的那一輪接著計時。
-  // 新 session 的表是空的。
+  // 新 session 的表是空的。各列畫法也還在，只寫和新版算出來不一樣的，長對話才不會整個重寫一遍。
   on('session.start', async ($, e, next) => {
-    const [open, now, all] = await Promise.all([read($, expanded), $.clock.now(), read($, turns)])
-    for (const turn of all) {
-      await paint($, {}, views(turn, open, now))
-    }
-    if (all.at(-1)?.durationMs === null) {
+    const isRunning = await inOrder(async () => {
+      const [open, now, all] = await Promise.all([read($, expanded), $.clock.now(), allTurns($)])
+      for (const turn of all) {
+        for (const [id, one] of Object.entries(views(turn, open, now))) {
+          const held = await read($, memberOf(view, { requestId: id }))
+          await paint($, held === null ? {} : { [id]: held }, { [id]: one })
+        }
+      }
+      return all.at(-1)?.durationMs === null
+    })
+    if (isRunning) {
       await startTicking($)
     }
     return next(e)
   })
 
-  // 輪次表只記主對話；subagent 的輪次與列都帶 agentId。
+  // 輪次表只記主對話；subagent 的輪次與列都帶 agentId。subagent 開始時也會有 turn.start，記進來會把主對話
+  // 進行中的那一輪切斷。
   on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
     const startedAt = await $.clock.now()
-    await change($, all => startTurn(all, e.turnId, startedAt))
+    await inOrder(async () => {
+      // 上一輪沒收到結束就開始新的一輪：把它收掉，標頭才不會一直停在「處理中」。
+      const left = await read($, current)
+      if (left !== null) {
+        await finish($, left, startedAt - (left.startedAt ?? startedAt))
+      }
+      await update($, current, () => startTurn([], e.turnId, startedAt)[0]!)
+    })
     await startTicking($)
     return next(e)
   })
@@ -279,7 +354,12 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       stopTicking()
-      await change($, all => endTurn(all, e.turnId, e.durationMs))
+      await inOrder(async () => {
+        const turn = await read($, current)
+        if (turn?.id === e.turnId) {
+          await finish($, turn, e.durationMs)
+        }
+      })
     }
     return next(e)
   })
@@ -289,8 +369,10 @@ export const register: Register = on => {
   on('session.append', async ($, e, next) => {
     if (e.agentId === undefined) {
       const at = await $.clock.now()
-      await change($, all => (e.door === 'delivery' ? addNote(all, e.uuid, at) : addRow(all, e.uuid, e.message.type, e.message.content, at)))
-      await noteAgents($, e.uuid, e.message.content)
+      await record($, turn => (e.door === 'delivery' ? addNote(turn, e.uuid, at) : addRow(turn, e.uuid, e.message.type, e.message.content, at)))
+      if (e.message.type !== 'assistant') {
+        await noteAgents($, e.uuid, e.message.content)
+      }
     }
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -340,7 +422,12 @@ export const register: Register = on => {
     const first = e.props.calls.find(c => c.tool_use_id !== undefined)?.tool_use_id
     if (first === undefined) return next(e)
     const mine = await read($, memberOf(view, { requestId: first }))
-    track($, e, 'ToolGroup', mine, e.props.onScreen)
+    for (const { tool_use_id: id } of e.props.calls) {
+      if (id !== undefined) e.props.isExpanded ? unfolded.add(id) : unfolded.delete(id)
+    }
+    const isFull = isFullRow('ToolGroup', first, mine, e.props.isExpanded)
+    track($, e, 'ToolGroup', isFull ? null : mine, e.props.onScreen)
+    if (isFull) return next(e)
     const folded = await fold($, e, mine, () => next(e))
     return folded ?? next(e)
   })
@@ -348,7 +435,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     const mine = await read($, memberOf(view, { requestId: e.props.tool_use_id }))
-    track($, e, 'ToolUse', mine, e.props.onScreen)
+    const isFull = isFullRow('ToolUse', e.props.tool_use_id, mine, e.props.isExpanded)
+    track($, e, 'ToolUse', isFull ? null : mine, e.props.onScreen)
+    if (isFull) return next(e)
     const folded = await fold($, e, mine, () => next(e))
     return folded ?? next(e)
   })
@@ -356,7 +445,9 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
     const mine = await read($, memberOf(view, { requestId: e.props.tool_use_id }))
-    track($, e, 'ToolResult', mine, e.props.onScreen)
+    const isFull = isFullRow('ToolResult', e.props.tool_use_id, mine, e.props.isExpanded)
+    track($, e, 'ToolResult', isFull ? null : mine, e.props.onScreen)
+    if (isFull) return next(e)
     return tail($, e, mine, () => next(e))
   })
 
@@ -377,7 +468,7 @@ export const register: Register = on => {
     const opener =
       mine === null && task?.toolUseId !== undefined ? await read($, memberOf(view, { requestId: task.toolUseId })) : null
     const found = mine ?? opener
-    const shown: View | null = isExpanded && found !== null && found.kind !== 'answer' ? { kind: 'work', group: found.group, isOpen: true } : found
+    const shown = isFullRow('UserMessage', e.requestId, found, isExpanded) ? null : found
     track($, e, 'UserMessage', shown, e.props.onScreen)
     const drawn = async () =>
       origin.kind === 'peer' ? ((await card($, e, e.props.text, e.props.from?.name, isExpanded)) ?? next(e)) : next(e)
@@ -385,11 +476,11 @@ export const register: Register = on => {
   })
 
   // 浮動列畫在輸入框上方這一區的最上面，其他 mod 畫的（例如 speclink 的技能列）接在下面。/clear 之後新 session
-  // 沒有展開中的段，所以舊的記錄不會畫出來。
+  // 沒有展開中的段，所以舊的記錄不會畫出來。正在看 subagent 的對話時，畫面上沒有主對話的標頭，也不畫。
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
     const at = stuck
-    if (e.surface !== 'terminal' || e.props.hasSurvey || at === null || !(await read($, expanded)).includes(at.group)) {
+    if (e.surface !== 'terminal' || e.props.hasSurvey || e.props.view.agentId !== undefined || at === null || !(await read($, expanded)).includes(at.group)) {
       return below
     }
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -404,9 +495,10 @@ export const register: Register = on => {
     )
   })
 
-  // 每輪結尾的「Worked for …」：時間已經寫在「處理了 …」裡。
+  // 每輪結尾的「Worked for …」：時間已經寫在「處理了 …」裡。還有背景 subagent 沒跑完時，這一列寫的是
+  // 「Waiting for 1 background agent to finish」，別處看不到，照原樣留著；ctrl+o 的完整紀錄也照原樣。
   on('ui.render', { component: 'TurnDuration' }, ($, e, next) => {
-    if (e.surface !== 'terminal') return next(e)
+    if (e.surface !== 'terminal' || e.props.isExpanded === true || e.props.waitingFor !== undefined) return next(e)
     const { Box } = $.ui.resolve(e)
     return <Box />
   })

@@ -37,7 +37,7 @@
 
 ## 需求
 
-- Claude Code 2.1.290 以上（以這一版測試）。mod 的 API 目前是 early access，Claude Code 改版時，mod 可能要跟著更新。
+- Claude Code 2.1.290 以上（以 2.1.354 測試）。mod 的 API 目前是 early access，Claude Code 改版時，mod 可能要跟著更新。
 
 ## 開發
 

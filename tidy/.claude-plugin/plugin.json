@@ -1,6 +1,6 @@
 {
   "name": "tidy",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Keeps everything Claude writes in view and folds each stretch of tool calls and thinking between texts into one line you can expand",
   "author": { "name": "MomoChen" },
   "homepage": "https://github.com/MomoChenisMe/claude-code-mods/tree/main/tidy",

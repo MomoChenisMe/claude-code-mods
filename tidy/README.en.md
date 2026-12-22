@@ -16,7 +16,7 @@ Every text that Claude writes stays in the conversation. Between two texts, the 
 - **Claude's texts**: the leading dot becomes a bold orange `✻`, and wrapped lines indent two cells to align. When Claude writes a note before it starts to work, the note stays too.
 - The time of each stretch counts from the text before it to the text after it. When a tool fails, the line adds the count: `› 處理了 1 分 23 秒 · 1 個錯誤` ("1 min 23 s · 1 error").
 - **When Claude asks you something** (AskUserQuestion, or ExitPlanMode to approve a plan): the question stays in the conversation and does not fold into a stretch.
-- The `Worked for …` line at the end of each turn is hidden, because the time is already on the folded lines.
+- The `Worked for …` line at the end of each turn is hidden, because the time is already on the folded lines. The line `Waiting for 1 background agent to finish` stays while a background subagent still runs.
 
 ### 2. Open the work
 
@@ -57,7 +57,7 @@ Click the row to show the full report under it, indented two cells; Claude Code 
 
 ## Requirements
 
-- Claude Code 2.1.290 or later (tested with 2.1.291 and 2.1.292). The mod API is in early access, so this mod may need an update when Claude Code changes.
+- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292 and 2.1.354). The mod API is in early access, so this mod may need an update when Claude Code changes.
 - Clicking `›` needs Claude Code's fullscreen layout (`"tui": "fullscreen"` in settings.json). Without it the work still folds, but the click does nothing.
 
 ## Install
@@ -78,7 +78,7 @@ To stop using it, disable tidy in `/plugin`. The screen goes back to how Claude 
 - Permission prompts, question dialogs and slash command output show as usual.
 - When Claude starts several subagents at once, Claude Code draws them as one `N background agents launched` row. A mod cannot draw over that row, so it stays. For such a stretch, the `›` line shows above the text that comes next.
 - The `※ recap:` summary that shows when you come back after some time is also drawn by Claude Code itself and stays. To turn it off, use `/config`.
-- tidy changes the drawing only: the transcript, the full record that `ctrl+o` opens and what the model reads stay the same.
+- tidy changes the drawing only: the transcript and what the model reads stay the same. The full record that `ctrl+o` opens still lists every tool call and result, with one exception: if you opened a row inside a stretch (for example a cut output) and then folded that stretch, it is folded in the full record too. Click its `›` to open it.
 
 ## Development
 

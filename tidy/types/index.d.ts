@@ -40,10 +40,12 @@ export type Agent = { type: string; description: string; status: string | null; 
 
 declare module 'claude-code' {
   interface PluginState {
+    // turns 是做完的輪次，current 是進行中的那一輪（沒有是 null）：每記一列只重寫 current。
     // view 每列一份，各列只讀自己那份：新增一列時只有變了的列重畫。null 是不在輪次表裡的列。
     // sender（送來回報的 subagent id）以回報列的 id、agent 以 subagent 的 id 各一份。
     tidy: {
       turns: Turn[]
+      current: Turn | null
       expanded: string[]
       view: StateFamily<View | null>
       sender: StateFamily<string | null>

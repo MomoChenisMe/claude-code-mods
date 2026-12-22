@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import type { Turn } from '../types'
 
 import { noticeOf, senderOf } from '../hooks/agents'
-import { addNote, addRow, describe, duration, endTurn, firstSentence, startTurn, textKey, views } from '../hooks/turns'
+import { addNote, addRow, describe, duration, endTurn, firstSentence, fit, startTurn, textKey, views } from '../hooks/turns'
 
 const text = (t: string) => ({ type: 'text', text: t })
 const toolUse = (id: string) => ({ type: 'tool_use', id, name: 'Bash', input: {} })
@@ -225,6 +225,15 @@ test('問你問題：AskUserQuestion 不收進過程，前面的說明與後面�
   const asked = views(all[0]!, [])
   expect(asked['b2']).toEqual({ kind: 'header', group: 'b2', label: '處理了 19 秒', isOpen: false })
   expect(asked['q2']).toEqual(answer)
+})
+
+test('標頭上的動作只有一行：換行收成空白，剛好放得下就不截', () => {
+  expect(describe('Bash', { command: '\n  npm test\nnpm run lint' })).toBe('執行：npm test')
+  expect(describe('Agent', { description: 'Review\n  the diff' })).toBe('subagent：Review the diff')
+  expect(describe('Grep', { pattern: 'a\nb' })).toBe('搜尋 a b')
+  expect(fit('讀取 a.ts', 9)).toBe('讀取 a.ts')
+  expect(fit('讀取 a.ts', 8)).toBe('讀取 a.…')
+  expect(fit('', 5)).toBe('')
 })
 
 test('時間的格式', () => {
@@ -460,7 +469,7 @@ test('同時開好幾個 subagent 的一輪，「› 處理了」畫在回答上
 
 test('subagent 的回報畫成一行卡片，點開（isExpanded）才畫全文；完成通知補上狀態與時間', async ($, on) => {
   mock.clock(on)
-  on('agent.list', () => ({ value: [{ id: 'a8e5', description: 'Review Standards axis', type: 'Explore', status: 'completed' }] }))
+  on('agent.list', () => ({ value: [{ id: 'a8e5', description: 'Review Standards axis', type: 'Explore', status: 'completed' } as never] }))
   on('ui.render', { component: 'UserMessage' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>{`msg ${e.props.text}`}</Text>
@@ -542,7 +551,7 @@ test('「處理中」後面的時間每秒往前走；這一輪結束就換成�
 
 const BAND = {
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 9 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 9 }, view: {} },
 } as const
 
 test('展開的一段捲到標頭看不見、內容還在畫面上時，輸入框上方出現浮動列；按「⌃ 收起」就收起', async ($, on) => {
@@ -615,4 +624,183 @@ test('模型文字的摘要列（isSummary）也留著；它在一段過程的�
   expect(await summary.find({ type: 'Button', key: 'group:k1', text: '› 處理了 5 秒' })).toBeDefined()
   expect(await summary.find({ type: 'Markdown' })).toBeDefined()
   expect(await summary.find({ type: 'Text', text: '✻' })).toBeDefined()
+})
+
+// 兩個輪次事件；測試引擎的型別只列出 turn.abort，實際上叫得到。
+type Turns = { start: (e: unknown) => Promise<unknown>; complete: (e: unknown) => Promise<unknown> }
+const turnsOf = ($: Engine) => $.turn as unknown as Turns
+const respond = ($: Engine, uuid: string, content: unknown[]) =>
+  $.session.append({ uuid, door: 'response', message: { type: 'assistant', content } } as never).catch(() => undefined)
+const callProps = (id: string, more: Record<string, unknown> = {}) =>
+  ({ tool_use_id: id, tool: 'Write', input: {}, isRunning: false, isErrored: false, isInterrupted: false, isExpanded: false, ...ROW, ...more }) as never
+const groupProps = (id: string, more: Record<string, unknown> = {}) =>
+  ({
+    calls: [{ tool_use_id: id, tool: 'Bash', input: {}, isRunning: false, isErrored: false, isInterrupted: false }],
+    isActive: false,
+    isExpanded: false,
+    ...ROW,
+    ...more,
+  }) as never
+// 引擎自己畫的列，用文字代替。
+const engineRows = (on: On) => {
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('ui.render', { component: 'ToolUse' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{`call ${e.props.tool_use_id}`}</Text>
+  })
+  on('ui.render', { component: 'ToolResult' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{`result ${e.props.tool_use_id}`}</Text>
+  })
+  on('ui.render', { component: 'ToolGroup' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Ran 1 shell command</Text>
+  })
+}
+
+test('subagent 開始它自己的輪次時，主對話的這一段不會被切開，也會照常結束', async ($, on) => {
+  const clock = mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '開一個 subagent', turnId: 't1' })
+  await respond($, 'a1', [{ type: 'tool_use', id: 'ag1', name: 'Agent', input: {} }])
+  await turn.start({ text: '子工作', turnId: 's1', agentId: 'x1' })
+  await clock.advance(2_000)
+  await respond($, 'a2', [toolUse('tu1')])
+  await turn.complete({ turnId: 't1', durationMs: 2_000, answer: '', isAborted: false, reason: 'answer' })
+
+  const agent = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('ag1') })
+  const shell = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolGroup', props: groupProps('tu1') })
+  expect(await agent.find({ type: 'Button', key: 'group:ag1', text: '› 處理了 2 秒' })).toBeDefined()
+  expect(await shell.find({ type: 'Button' })).toBeUndefined()
+})
+
+test('ctrl+o 的完整紀錄（isExpanded）照原樣列出收起來的工具呼叫與結果', async ($, on) => {
+  mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '寫檔', turnId: 't1' })
+  await respond($, 'a1', [toolUse('w1')])
+  await turn.complete({ turnId: 't1', durationMs: 2_000, answer: '', isAborted: false, reason: 'answer' })
+
+  const mount = (component: 'ToolUse' | 'ToolResult', isExpanded: boolean) =>
+    $.ui.mount({ plugin: 'tidy', surface: 'terminal', component, props: callProps('w1', { isExpanded, output: '' }) } as never)
+  const folded = await mount('ToolResult', false)
+  expect(await folded.find({ type: 'Text', text: 'result w1' })).toBeUndefined()
+  await folded.unmount()
+
+  const call = await mount('ToolUse', true)
+  const result = await mount('ToolResult', true)
+  expect(await call.find({ type: 'Text', text: 'call w1' })).toBeDefined()
+  expect(await call.find({ type: 'Button' })).toBeUndefined()
+  expect(await result.find({ type: 'Text', text: 'result w1' })).toBeDefined()
+})
+
+test('點開展開中的一列（也是 isExpanded）：標頭還在；收起這一段時跟著收起來', async ($, on) => {
+  mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '寫檔', turnId: 't1' })
+  await respond($, 'a1', [toolUse('w1')])
+  await turn.complete({ turnId: 't1', durationMs: 2_000, answer: '', isAborted: false, reason: 'answer' })
+
+  const call = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('w1') })
+  await call.press({ key: 'group:w1' })
+  await call.redraw(callProps('w1', { isExpanded: true }))
+  expect(await call.find({ type: 'Button', key: 'group:w1', text: '⌄ 處理了 2 秒' })).toBeDefined()
+  expect(await call.find({ type: 'Text', text: 'call w1' })).toBeDefined()
+  await call.press({ key: 'group:w1' })
+  expect(await call.find({ type: 'Button', key: 'group:w1', text: '› 處理了 2 秒' })).toBeDefined()
+  expect(await call.find({ type: 'Text', text: 'call w1' })).toBeUndefined()
+})
+
+test('點開一組工具呼叫後，裡面的每一列不再重畫一次標頭', async ($, on) => {
+  mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '跑測試', turnId: 't1' })
+  await respond($, 'a1', [toolUse('b1')])
+  await turn.complete({ turnId: 't1', durationMs: 2_000, answer: '', isAborted: false, reason: 'answer' })
+
+  const group = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolGroup', props: groupProps('b1') })
+  await group.press({ key: 'group:b1' })
+  await group.redraw(groupProps('b1', { isExpanded: true }))
+  expect(await group.find({ type: 'Button', key: 'group:b1' })).toBeDefined()
+  const inner = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('b1', { isExpanded: true }) })
+  expect(await inner.find({ type: 'Text', text: 'call b1' })).toBeDefined()
+  expect(await inner.find({ type: 'Button' })).toBeUndefined()
+})
+
+test('每輪結尾的 Worked for 藏起來；在等背景 subagent、或在 ctrl+o 的完整紀錄裡時照原樣', async ($, on) => {
+  mock.clock(on)
+  on('ui.render', { component: 'TurnDuration' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.waitingFor === undefined ? 'Worked for 3s' : 'Waiting for 1 background agent'}</Text>
+  })
+  const line = (more: Record<string, unknown>) =>
+    $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'TurnDuration', props: { word: 'Worked', durationMs: 3_000, isExpanded: false, ...ROW, ...more } as never })
+  const done = await line({})
+  expect(await done.find({ type: 'Text' })).toBeUndefined()
+  await done.unmount()
+  const waiting = await line({ waitingFor: { agents: [{ id: 'x1' }], workflows: 0 } })
+  expect(await waiting.find({ type: 'Text', text: /Waiting/ })).toBeDefined()
+  await waiting.unmount()
+  const full = await line({ isExpanded: true })
+  expect(await full.find({ type: 'Text', text: /Worked/ })).toBeDefined()
+})
+
+test('超過保留的輪數後，最舊的一輪照原樣畫，不會留下點不開的標頭', async ($, on) => {
+  mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '', turnId: 't0' })
+  await respond($, 'a0', [toolUse('old')])
+  await turn.complete({ turnId: 't0', durationMs: 1_000, answer: '', isAborted: false, reason: 'answer' })
+  const row = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('old') })
+  expect(await row.find({ type: 'Button', key: 'group:old' })).toBeDefined()
+  for (let n = 1; n <= 201; n++) await turn.start({ text: '', turnId: `t${n}` })
+  expect(await row.find({ type: 'Button' })).toBeUndefined()
+  expect(await row.find({ type: 'Text', text: 'call old' })).toBeDefined()
+})
+
+test('好幾列和每秒的計時擠在一起時，每一列都記得到', async ($, on) => {
+  const clock = mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '', turnId: 't1' })
+  await Promise.all([
+    respond($, 'a1', [toolUse('c1')]),
+    respond($, 'a2', [toolUse('c2')]),
+    clock.advance(1_000),
+    respond($, 'a3', [toolUse('c3')]),
+  ])
+  await turn.complete({ turnId: 't1', durationMs: 1_000, answer: '', isAborted: false, reason: 'answer' })
+  const rows = []
+  for (const id of ['c1', 'c2', 'c3']) {
+    rows.push(await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', requestId: id, props: callProps(id) }))
+  }
+  expect(await rows[0]!.find({ type: 'Button', text: '› 處理了 1 秒' })).toBeDefined()
+  for (const row of rows) expect(await row.find({ type: 'Text', text: /call/ })).toBeUndefined()
+})
+
+test('正在看 subagent 的對話時，不畫主對話的浮動列', async ($, on) => {
+  const clock = mock.clock(on)
+  on('ui.render', { component: 'ToolGroup' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Ran 1 shell command</Text>
+  })
+  on('ui.render', { component: 'AbovePrompt' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>技能列</Text>
+  })
+  await seed($, on, clock)
+  const tools = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolGroup', requestId: 'row1', props: groupProps('tu1', { onScreen: { first: 0, last: 2, of: 3 } }) })
+  await tools.press({ key: 'group:tu1' })
+  await tools.redraw(groupProps('tu1', { onScreen: { first: 6, last: 30, of: 40 } }))
+  const band = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', ...BAND })
+  expect(await band.find({ type: 'Button', key: 'unstick' })).toBeDefined()
+  await band.redraw({ ...BAND.props, view: { agentId: 'x1' } })
+  expect(await band.find({ type: 'Button', key: 'unstick' })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: '技能列' })).toBeDefined()
 })

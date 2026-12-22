@@ -37,7 +37,7 @@ Update: run `claude plugin update <mod>`, then restart Claude Code.
 
 ## Requirements
 
-- Claude Code 2.1.290 or later (tested on this version). The mod API is early access, so a Claude Code release can make an update of a mod necessary.
+- Claude Code 2.1.290 or later (tested on 2.1.354). The mod API is early access, so a Claude Code release can make an update of a mod necessary.
 
 ## Development
 

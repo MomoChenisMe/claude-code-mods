@@ -1,12 +1,14 @@
-import type { Header, Row, Turn, View } from '../types'
+import type { Header, Row, Step, Turn, View } from '../types'
 
-// 只留最近的輪次；更早的列照原樣畫。
-const KEEP = 200
+// 只留最近這麼多個做完的輪次；更早的列照原樣畫。
+export const KEEP = 200
 
 type Block = { readonly type: string; readonly [field: string]: unknown }
 
+const NONE: Step[] = []
+
 export const startTurn = (turns: Turn[], id: string, startedAt: number): Turn[] =>
-  [...turns, { id, rows: [], durationMs: null, startedAt }].slice(-KEEP)
+  [...turns, { id, rows: [], durationMs: null, startedAt }]
 
 export const endTurn = (turns: Turn[], id: string, durationMs: number): Turn[] =>
   turns.map(t => (t.id === id ? { ...t, durationMs } : t))
@@ -21,7 +23,8 @@ export const addRow = (turns: Turn[], uuid: string, type: string, content: reado
   }
   let rows = current.rows
   const added: Row[] = []
-  let running = current.running ?? []
+  const wasRunning = current.running ?? NONE
+  let running = wasRunning
   let recent = current.recent
   if (type === 'assistant') {
     // 有內容的思考會畫成一段帶圓點的文字；空的（不給看的）不會畫，不記。
@@ -48,7 +51,7 @@ export const addRow = (turns: Turn[], uuid: string, type: string, content: reado
       )
       const steps = calls.map(b => ({ id: b.id as string, label: describe(String(b.name), (b.input ?? {}) as Record<string, unknown>) }))
       running = [...running, ...steps]
-      recent = steps[steps.length - 1].label
+      recent = steps.at(-1)?.label
     }
   } else if (type === 'user') {
     const results = content.filter(b => b.type === 'tool_result')
@@ -60,9 +63,11 @@ export const addRow = (turns: Turn[], uuid: string, type: string, content: reado
           : r,
       )
     }
-    running = running.filter(step => !results.some(b => b.tool_use_id === step.id))
+    if (results.length > 0) {
+      running = running.filter(step => !results.some(b => b.tool_use_id === step.id))
+    }
   }
-  if (added.length === 0 && rows === current.rows && running === (current.running ?? []) && recent === current.recent) {
+  if (added.length === 0 && rows === current.rows && running === wasRunning && recent === current.recent) {
     return turns
   }
   return [...turns.slice(0, -1), { ...current, rows: [...rows, ...added], running, recent }]
@@ -91,9 +96,11 @@ export const describe = (name: string, input: Record<string, unknown>) => {
   if (ASKS.includes(name)) {
     return '等你回答'
   }
-  const field = (key: string) => (typeof input[key] === 'string' && input[key] !== '' ? (input[key] as string) : undefined)
+  const text = (key: string) => (typeof input[key] === 'string' ? (input[key] as string).trim() : '')
+  // 標頭只有一行，參數裡的換行收成空白。
+  const field = (key: string) => text(key).replace(/\s+/g, ' ') || undefined
   if (name === 'Bash') {
-    const what = field('description') ?? field('command')?.split('\n')[0]
+    const what = field('description') ?? (text('command').split('\n')[0] || undefined)
     return what === undefined ? '執行指令' : `執行：${what}`
   }
   const verb = VERBS[name]
@@ -111,15 +118,16 @@ export const firstSentence = (text: string) => {
     .split('\n')
     .map(l => l.replace(/[*`]/g, '').replace(/^\s*(#+|>|[-+]|\d+\.)\s+/, '').trim())
     .find(l => l !== '')
-  return line?.split(/(?<=[。！？])|(?<=[.!?])\s/)[0].trim()
+  return line?.split(/(?<=[。！？])|(?<=[.!?])\s/)[0]?.trim()
 }
 
 // 「處理中」後面接的動作：正在跑的工具（同時好幾個時寫「等 n 項」）。沒有工具在跑時是最近一個動作：
 // 模型常常不寫說明、思考內容也是空的，工具跑完就保留它的說明，直到下一個工具或新的說明出現。
 const doing = (turn: Turn) => {
-  const running = turn.running ?? []
-  if (running.length === 0) return turn.recent
-  return running.length === 1 ? running[0].label : `${running[0].label} 等 ${running.length} 項`
+  const running = turn.running ?? NONE
+  const first = running[0]
+  if (first === undefined) return turn.recent
+  return running.length === 1 ? first.label : `${first.label} 等 ${running.length} 項`
 }
 
 // 一輪進行中送進來的訊息（subagent 的回報、背景工作完成的通知）也是過程。沒有進行中的輪次就不動。
@@ -228,19 +236,23 @@ export const views = (turn: Turn, expanded: readonly string[], now?: number): Re
   return out
 }
 
-// 截成最多 cells 格（中日韓文字算兩格），截掉的地方補「…」。
+// 截成最多 cells 格（中日韓文字算兩格），截掉的地方補「…」；剛好放得下就不截。
 export const fit = (text: string, cells: number) => {
+  const widthOf = (ch: string) => (ch.codePointAt(0)! >= 0x2e80 ? 2 : 1)
+  const chars = [...text]
+  if (chars.reduce((sum, ch) => sum + widthOf(ch), 0) <= cells) {
+    return text
+  }
   let used = 0
   let out = ''
-  for (const ch of text) {
-    const width = ch.codePointAt(0)! >= 0x2e80 ? 2 : 1
-    if (used + width > cells - 1) {
-      return `${out}…`
+  for (const ch of chars) {
+    used += widthOf(ch)
+    if (used > cells - 1) {
+      break
     }
-    used += width
     out += ch
   }
-  return out
+  return `${out}…`
 }
 
 // 83000 → 1 分 23 秒
