@@ -42,7 +42,7 @@
 
 ## 需求
 
-- Claude Code 2.1.290 以上（以這一版測試）。mod 的 API 目前是 early access，Claude Code 改版時，這個 mod 可能要跟著更新。
+- Claude Code 2.1.290 以上（以 2.1.290、2.1.354 測試）。mod 的 API 目前是 early access，Claude Code 改版時，這個 mod 可能要跟著更新。
 - 用滑鼠點按鈕（`▾`、`↓`、`→`、`×`、`⌫`）需要 Claude Code 的全螢幕版面（settings.json 的 `"tui": "fullscreen"`）。沒開全螢幕時，按鈕點了沒有反應。
 
 ## 安裝
@@ -67,8 +67,9 @@
 - `→` 送出的「繼續工作」是固定的中文，不能改，也不跟著語言設定變。
 - 等第二次按下的 3 秒內，鈕旁邊多出的名稱會把右邊那一欄往右推（`compact?` 約 6 格、`clear input?` 約 10 格）；按下或逾時後回到原位。
 - ▾ 是膠囊旁的小符號，不是整顆膠囊：mod 的按鈕不能設定字的顏色，白字膠囊只能是文字。
-- Claude Code 沒有把 Fable 的用量、方案有沒有 5 小時額度交給 mod，所以 statusbar 在背景跑 `claude -p /usage` 讀出來：開 session 時一次，之後最多每 5 分鐘一次，每次約 2～4 秒、不呼叫模型。Fable 數字因此最多落後 5 分鐘。
+- Claude Code 沒有把 Fable 的用量、方案有沒有 5 小時額度交給 mod，所以 statusbar 在背景跑 `claude -p /usage` 讀出來：開 session 時一次，之後最多每 5 分鐘一次，每次約 2～4 秒（電腦很忙時可能超過 30 秒）、不呼叫模型。沒讀到時沿用上次的數字，1 分鐘後可以再試。Fable 數字因此通常最多落後 5 分鐘。
 - 方案有沒有 5 小時額度，statusbar 會記下來，下次開 session 時 `/usage` 還沒讀完也照上次的畫。換方案後，最多 5 分鐘跟上。
+- 開 session 到第一次送出訊息之前，effort 顯示 settings.json 的 `effortLevel`。用 `--model` 換成別的模型時，實際的 effort 可能不同，送出第一則訊息後就會更正。
 - 切換 `/model` 後，模型名稱立刻變；但 `/model` 的輸出不含 effort，所以 effort 要等下一次送出訊息才更新。
 - effort 是從 `/effort` 的英文輸出 `Set effort level to …` 讀出來的。Claude Code 改了這句話時，effort 一樣會在下一次送出訊息時更新。
 

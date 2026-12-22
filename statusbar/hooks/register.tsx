@@ -37,13 +37,13 @@ const RED = '#b03a3a'
 // 寬版（兩列三欄、有進度條）要的寬度；終端機比這窄就改用三列兩欄、標籤放進百分比膠囊的窄版。
 const WIDE_COLUMNS = 85
 
-// claude-opus-5-5 → Opus 5.5
+const capitalized = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`
+
+// claude-opus-5-5 → Opus 5.5。日期、`[1m]` 與雲端供應商的前後綴（us.anthropic.…-v1:0、…@20250929）都不寫；
+// 認不出來的 id 照原樣。
 export const modelName = (id: string) => {
-  const [family = '', ...version] = id
-    .replace(/^claude-/, '')
-    .replace(/-\d{8}$/, '')
-    .split('-')
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.join('.')}`.trim()
+  const m = id.match(/claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/)
+  return m === null ? capitalized(id) : `${capitalized(m[1]!)} ${[m[2], m[3]].filter(Boolean).join('.')}`
 }
 
 // <50 綠、<75 黃、<90 橘、其餘紅。
@@ -75,12 +75,13 @@ export const pickerChange = (text: string) => {
 }
 
 // `claude -p /usage` 裡的一列，例如「Current week (Fable): 17% used · resets Oct 11 at 4:59am (Asia/Taipei)」；
-// 重置時間是本機時區，不在今年時多一個年份（`Jan 2, 2027 at 5am`）。沒有這一列回 null。
+// 重置時間是本機時區，不在今年時多一個年份（`Jan 2, 2027 at 5am`）；用量與重置時間之間可能還有別的
+// （`22% used · day 3 of 7 · resets …`）。沒有這一列回 null。
 const usageRow = (text: string, title: string, kind: string, now: Date): RateLimit | null => {
   const escaped = title.replace(/[()]/g, '\\$&')
   const m = text.match(
     new RegExp(
-      `^${escaped}: ([\\d.]+)% used(?: · resets (\\w{3}) (\\d{1,2})(?:, (\\d{4}))? at (\\d{1,2})(?::(\\d{2}))?(am|pm))?`,
+      `^${escaped}: ([\\d.]+)% used(?:.*? · resets (\\w{3}) (\\d{1,2})(?:, (\\d{4}))? at (\\d{1,2})(?::(\\d{2}))?(am|pm))?`,
       'm',
     ),
   )
@@ -116,16 +117,23 @@ export const sessionUsage = (text: string, now: Date) => usageRow(text, 'Current
 export const planHasFiveHour = (text: string) =>
   /^Current session: /m.test(text) ? true : /^Current week \(all models\): /m.test(text) ? false : null
 
-// 引擎回報的 5 小時額度；沒有就用 `/usage` 讀到的。重置時間過了，那一段已經結束，用量是 0。
+// `/usage` 的輸出裡這個 mod 要的三樣。一列用量都沒有（連不上、登入過期、改了說法）回 null，呼叫的人才知道
+// 要留著舊的數字，而不是當成帳號沒有 Fable。
+export const readableUsage = (text: string, now: Date) => {
+  const fable = fableUsage(text, now)
+  const hasFiveHour = planHasFiveHour(text)
+  return fable === null && hasFiveHour === null ? null : { fable, session: sessionUsage(text, now), hasFiveHour }
+}
+
+// 重置時間過了，那一段已經結束，用量是 0。閒置時沒有人來更新數字，這裡不處理就會一直畫舊的。
+const isOver = (r: RateLimit, now: number) => r.resetsAt !== undefined && Date.parse(r.resetsAt) <= now
+const currentUsage = (r: RateLimit | null | undefined, now: number): RateLimit | null =>
+  r == null ? null : isOver(r, now) ? { kind: r.kind, percentUsed: 0 } : r
+
+// 引擎回報的 5 小時額度；沒有或已經過了，就用 `/usage` 讀到的。
 export const fiveHourUsage = (u: Pick<Usage, 'rateLimits' | 'session'>, now: number): RateLimit | null => {
   const fromEngine = u.rateLimits.find(one => one.kind === 'five_hour')
-  if (fromEngine !== undefined) {
-    return fromEngine
-  }
-  const fromUsage = u.session ?? null
-  return fromUsage?.resetsAt !== undefined && Date.parse(fromUsage.resetsAt) <= now
-    ? { kind: 'five_hour', percentUsed: 0 }
-    : fromUsage
+  return currentUsage(fromEngine !== undefined && !isOver(fromEngine, now) ? fromEngine : (u.session ?? fromEngine), now)
 }
 
 // 和在輸入框打 `/<command>` 一樣：記進對話，模型回覆中則排隊等這一輪結束。
@@ -169,7 +177,11 @@ const disarmLater = async ($: EngineInterface, command: Armed['command'], at: nu
   await update($, armed, a => (a?.command === command && a.at === at ? null : a))
 }
 
-// 不等第一輪對話，先把模型、設定的 effort 與用量讀進來。`/resume` 接回的對話帶著它最後一次
+// 引擎最近一次用的 effort（null 是這個模型沒有 effort）；還不知道是 undefined。`/clear`、`/branch` 之後
+// session 換了、實際的 effort 沒變，不該退回 settings.json 的值。
+let lastEffort: string | null | undefined
+
+// 不等第一輪對話，先把模型、effort 與用量讀進來；還不知道 effort 時用設定的。`/resume` 接回的對話帶著它最後一次
 // 回覆的 token 數（contextTokens），ctx 照它算；這時引擎的值還是換過去之前那段對話的。
 const refresh = async ($: EngineInterface, contextTokens?: number) => {
   const [model, measured, settings] = await Promise.all([
@@ -178,12 +190,13 @@ const refresh = async ($: EngineInterface, contextTokens?: number) => {
     $.settings.read(),
   ])
   const configured = typeof settings.effortLevel === 'string' ? settings.effortLevel : null
+  const effort = lastEffort === undefined ? configured : lastEffort
   const window = measured.context.window
-  const percent = contextTokens === undefined ? measured.context.percent : Math.round((contextTokens / window) * 100)
+  const percent = contextTokens === undefined ? measured.context.percent : Math.min(100, Math.round((contextTokens / window) * 100))
   await update($, usage, u => ({
     ...u,
     model,
-    effort: u.effort ?? configured,
+    effort: u.effort ?? effort,
     contextPercent: percent ?? null,
     rateLimits: measured.rateLimits,
   }))
@@ -249,32 +262,63 @@ const noteEngineFiveHour = async ($: EngineInterface, rateLimits: readonly RateL
 // 引擎只回報 five_hour、seven_day，而且 five_hour 只在那一段 5 小時還沒結束時才有；Fable 的週用量
 // 與方案有沒有 5 小時額度只在 `/usage`，借 `claude -p /usage` 讀。一次約 2～4 秒、不呼叫模型，
 // 所以背景跑、最多每 5 分鐘一次。`claude -p` 也會載入這個 mod，只在互動 session 讀，免得一路生下去。
+// 電腦很忙時一次要 30 秒以上，所以逾時放寬；沒讀到時 1 分鐘後就能再試，不必空等 5 分鐘。
 const USAGE_EVERY_MS = 5 * 60 * 1000
+const USAGE_RETRY_MS = 60 * 1000
+const USAGE_TIMEOUT_MS = 90 * 1000
 let interactive = false
-let usageReadAt = 0
+// 這個時間（epoch 毫秒）之後才再讀。
+let nextUsageAt = 0
+// 正在讀（或剛讀完）的那一次，與最近讀到的結果。用量是整個帳號的，換 session 時直接沿用。
+let reading: Promise<void> = Promise.resolve()
+let latest: Pick<Usage, 'fable' | 'session'> | null = null
 
 const refreshUsage = async ($: EngineInterface) => {
-  if (!interactive || Date.now() - usageReadAt < USAGE_EVERY_MS) {
+  if (!interactive) {
     return
   }
-  usageReadAt = Date.now()
-  try {
-    const { stdout } = await $.process.run(
-      ['claude', '-p', '/usage', '--no-session-persistence', '--strict-mcp-config'],
-      { timeoutMs: 20_000 },
-    )
-    const now = new Date()
-    const fable = fableUsage(stdout, now)
-    const session = sessionUsage(stdout, now)
-    const latest = await update($, usage, u => ({ ...u, fable, session }))
-    const plan = planHasFiveHour(stdout)
-    // 引擎剛回報過 five_hour，就不因為 `/usage` 少了那一列而藏起來。
-    if (plan === true || (plan === false && !latest.rateLimits.some(one => one.kind === 'five_hour'))) {
-      await rememberPlan($, plan)
-    }
-  } catch {
-    // 找不到 claude 或逾時：維持上一次的值，5 分鐘後再試。
+  const now = await $.clock.now()
+  if (now >= nextUsageAt) {
+    nextUsageAt = now + USAGE_EVERY_MS
+    // 讀到一半模組被卸下時，$ 的呼叫會被拒絕；那時沒有東西要更新。
+    reading = readUsage($).catch(() => undefined)
   }
+  await reading
+}
+
+// `/clear`、`/resume`、`/branch` 之後新 session 的值是空的，填回最近讀到的，Fable 那一格才不會先消失幾秒。
+const showUsage = async ($: EngineInterface) => {
+  const held = latest
+  if (held !== null) {
+    await update($, usage, u => ({ ...u, ...held }))
+  }
+}
+
+const readUsage = async ($: EngineInterface) => {
+  if (!(await tryReadUsage($).catch(() => false))) {
+    // 找不到 claude、逾時或一列用量都讀不到：維持上一次的值。
+    nextUsageAt = (await $.clock.now()) + USAGE_RETRY_MS
+  }
+}
+
+// 讀到了回 true。
+const tryReadUsage = async ($: EngineInterface) => {
+  const { stdout } = await $.process.run(
+    ['claude', '-p', '/usage', '--no-session-persistence', '--strict-mcp-config'],
+    { timeoutMs: USAGE_TIMEOUT_MS },
+  )
+  const got = readableUsage(stdout, new Date())
+  if (got === null) {
+    return false
+  }
+  const { fable, session, hasFiveHour } = got
+  latest = { fable, session }
+  const shown = await update($, usage, u => ({ ...u, fable, session }))
+  // 引擎剛回報過 five_hour，就不因為 `/usage` 少了那一列而藏起來。
+  if (hasFiveHour === true || (hasFiveHour === false && !shown.rateLimits.some(one => one.kind === 'five_hour'))) {
+    await rememberPlan($, hasFiveHour)
+  }
+  return true
 }
 
 export const register: Register = (on, options) => {
@@ -290,14 +334,14 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // `/clear`、`/resume` 換成另一個 session，卻不發 session.start；新 session 的值是空的，
-  // 模型、effort 與用量會空白到第一輪對話結束。
+  // `/clear`、`/resume`、`/branch`（fork）換成另一個 session，卻不發 session.start；新 session 的值是
+  // 空的，模型、effort 與用量會空白到第一輪對話結束。`/usage` 可能還在讀，讀完再填一次。
   on('classic.SessionStart', async ($, e, next) => {
-    if (e.source === 'clear' || e.source === 'resume') {
+    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
       await recallPlan($)
       await refresh($, e.context_tokens)
-      usageReadAt = 0
-      void refreshUsage($)
+      await showUsage($)
+      void refreshUsage($).then(() => showUsage($))
     }
 
     return next(e)
@@ -331,6 +375,7 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       const effort = e.effort === undefined ? null : String(e.effort)
+      lastEffort = effort
       await update($, usage, u => ({ ...u, model: e.model, effort }))
     }
 
@@ -346,6 +391,7 @@ export const register: Register = (on, options) => {
     const change = pickerChange(rowText(e.message.content))
     if (change !== null) {
       const model = await $.session.model()
+      lastEffort = change.effort ?? lastEffort
       await update($, usage, u => ({ ...u, model, effort: change.effort ?? u.effort }))
     }
 
@@ -431,8 +477,10 @@ export const register: Register = (on, options) => {
     const resets = (r: RateLimit | null | undefined, when: (d: Date) => string) =>
       r?.resetsAt !== undefined && <Text dimColor>{` ↻${when(new Date(r.resetsAt))}`}</Text>
 
-    const fiveHour = fiveHourUsage(u, Date.now())
-    const sevenDay = u.rateLimits.find(one => one.kind === 'seven_day')
+    const now = Date.now()
+    const fiveHour = fiveHourUsage(u, now)
+    const sevenDay = currentUsage(u.rateLimits.find(one => one.kind === 'seven_day'), now)
+    const fable = currentUsage(u.fable, now)
     // 方案沒有 5 小時額度（Ultra）時不畫 5h；還不知道時照有額度畫。
     const showFiveHour = fiveHour !== null || u.hasFiveHour !== false
 
@@ -493,16 +541,16 @@ export const register: Register = (on, options) => {
     )
     const fiveHourRow = showFiveHour ? (
       <Text wrap="truncate-end">
-        {gauge(u.fable === null ? '5h' : '5h   ', fiveHour?.percentUsed ?? null, 8)}
+        {gauge(fable === null ? '5h' : '5h   ', fiveHour?.percentUsed ?? null, 8)}
         {resets(fiveHour, hhmm)}
       </Text>
     ) : (
       <Text> </Text>
     )
-    const fableRow = u.fable !== null && (
+    const fableRow = fable !== null && (
       <Text wrap="truncate-end">
-        {gauge('Fable', u.fable.percentUsed, 8)}
-        {resets(u.fable, dayHhmm)}
+        {gauge('Fable', fable.percentUsed, 8)}
+        {resets(fable, dayHhmm)}
       </Text>
     )
 

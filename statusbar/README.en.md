@@ -42,7 +42,7 @@ The narrow layout needs about 49 columns. In a narrower terminal, the 5h and Fab
 
 ## Requirements
 
-- Claude Code 2.1.290 or later (tested on this version). The mod API is early access, so a Claude Code release can make an update of this mod necessary.
+- Claude Code 2.1.290 or later (tested on 2.1.290 and 2.1.354). The mod API is early access, so a Claude Code release can make an update of this mod necessary.
 - Mouse clicks on the buttons (`▾`, `↓`, `→`, `×`, `⌫`) need Claude Code's fullscreen layout (`"tui": "fullscreen"` in settings.json). Without it, a click on a button does nothing.
 
 ## Install
@@ -67,8 +67,9 @@ It is not the `statusLine` setting in settings.json, and the two can show togeth
 - The text that `→` sends, `繼續工作`, is fixed Chinese. You cannot change it, and it does not follow the language setting.
 - For the 3 seconds while a button waits for the second press, the name after it pushes the right column to the right (about 6 cells for `compact?`, about 10 cells for `clear input?`). The column moves back after the press or the timeout.
 - ▾ is a small glyph next to a pill, not the pill: a mod button cannot set its text color, so a white-text pill can only be text.
-- Claude Code does not tell mods the Fable usage or whether the plan has a 5-hour limit, so statusbar runs `claude -p /usage` in the background to read them: once when the session starts, then at most once every 5 minutes. Each run takes about 2 to 4 seconds and makes no model call. Thus the Fable number can be up to 5 minutes old.
+- Claude Code does not tell mods the Fable usage or whether the plan has a 5-hour limit, so statusbar runs `claude -p /usage` in the background to read them: once when the session starts, then at most once every 5 minutes. Each run takes about 2 to 4 seconds (more than 30 seconds on a busy computer) and makes no model call. If a run fails, the last number stays and statusbar can try again after 1 minute. Thus the Fable number is usually at most 5 minutes old.
 - statusbar keeps whether the plan has a 5-hour limit. In the next session, it draws the same way before `/usage` is read. After a plan change, it takes up to 5 minutes to follow.
+- Before the first message of a session, the effort pill shows `effortLevel` from settings.json. If you start with another model (`--model`), the real effort can be different. The pill is correct after the first message.
 - After `/model`, the model name changes at once. The `/model` output has no effort, so the effort pill changes when you send the next message.
 - The effort comes from the English output of `/effort`, `Set effort level to …`. If Claude Code changes this text, the effort pill changes when you send the next message.
 
