@@ -42,13 +42,15 @@ While Claude works, the stretch in progress reads `› Working Ns · <current st
 
 ### 4. Subagent report cards
 
-A subagent report that arrives after the answer starts a new turn, so it stays in the conversation as a one-row card: the type, the task description, and the status and time from the finish notice. The two pictures below show the Chinese labels: 完成 is "completed" and 回報 is "Report".
+A subagent report that arrives after the answer starts a new turn, so it stays in the conversation as a one-row card: the type, the task description, and the status and time from the finish notice.
 
-![tidy screenshot: a subagent report drawn as the one-row card "◆ Explore · 整理 statusbar 的按鈕 · 完成 5 秒 › 回報"](docs/card.png)
+![tidy screenshot: a subagent report drawn as the one-row card "◆ Explore · Map the footer code · completed 4s › Report"](docs/card.png)
 
 Click the row to show the full report under it, indented two cells; Claude Code gives the opened message a light grey background. Click again to fold it. When the subagent failed or was stopped, the `◆` and the status are red.
 
 ![tidy screenshot: after a click, the full report is indented two cells under the card](docs/report.png)
+
+Cards show in auto mode, where a subagent sends its report to the conversation as a message of its own. In the other permission modes, and for a `fork` subagent, the report reaches Claude inside the finish notice, so there is no card: the notice folds away (see below) and Claude's next answer tells you the result.
 
 ### 5. Other rows that fold away
 
@@ -58,7 +60,7 @@ Click the row to show the full report under it, indented two cells; Claude Code 
 
 ## Requirements
 
-- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292, 2.1.354 and 2.1.357). The mod API is in early access, so this mod may need an update when Claude Code changes.
+- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292, 2.1.354, 2.1.357 and 2.1.358). The mod API is in early access, so this mod may need an update when Claude Code changes.
 - Clicking `›` needs Claude Code's fullscreen layout (`"tui": "fullscreen"` in settings.json). Without it the work still folds, but the click does nothing.
 
 ## Install

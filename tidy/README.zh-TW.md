@@ -44,11 +44,13 @@ Claude 還在工作時，正在進行的那一段寫成 `› 處理中 N 秒 · 
 
 回答之後才送來的 subagent 回報會讓 Claude 開始新的一輪，所以留在對話裡，畫成一行卡片：類型、任務說明，以及完成通知帶來的狀態和時間。
 
-![tidy 截圖：subagent 的回報畫成一行卡片「◆ Explore · 整理 statusbar 的按鈕 · 完成 5 秒 › 回報」](docs/card.png)
+![tidy 截圖：subagent 的回報畫成一行卡片「◆ Explore · 整理頁尾程式 · 完成 5 秒 › 回報」](docs/card.zh-TW.png)
 
 點一下這一列，回報全文縮排兩格展開在底下（Claude Code 會替展開的這一則加上淺灰底）；再點一下收起。subagent 失敗或被停止時，`◆` 和狀態是紅色。
 
-![tidy 截圖：點一下卡片，回報全文縮排兩格展開在底下](docs/report.png)
+![tidy 截圖：點一下卡片，回報全文縮排兩格展開在底下](docs/report.zh-TW.png)
+
+卡片在 auto mode 才會出現：這時 subagent 會把回報當成一則訊息送進對話。其他權限模式和 `fork` 型 subagent 的回報夾在完成通知裡交給 Claude，沒有卡片：通知照樣收起來（見下一節），結果看 Claude 接下來的回答。
 
 ### 5. 其他一起收起來的列
 
@@ -58,7 +60,7 @@ Claude 還在工作時，正在進行的那一段寫成 `› 處理中 N 秒 · 
 
 ## 需求
 
-- Claude Code 2.1.290 以上（以 2.1.291、2.1.292、2.1.354、2.1.357 測試）。mod 的 API 目前是 early access，Claude Code 改版時，這個 mod 可能要跟著更新。
+- Claude Code 2.1.290 以上（以 2.1.291、2.1.292、2.1.354、2.1.357、2.1.358 測試）。mod 的 API 目前是 early access，Claude Code 改版時，這個 mod 可能要跟著更新。
 - 用滑鼠點 `›` 展開需要 Claude Code 的全螢幕版面（settings.json 的 `"tui": "fullscreen"`）。沒開全螢幕時，過程一樣會收起來，只是點了沒有反應。
 
 ## 安裝
