@@ -1,60 +1,96 @@
 # claude-code-mods
 
-[English](README.en.md)
+Mods that make Claude Code easier to follow. What Claude tells you stays, the work behind it folds away, and your usage is always in view.
 
-我自製的 Claude Code mod 集合。這個 repo 本身就是一個 Claude Code marketplace，非 Anthropic 官方作品。
+This repository is a Claude Code marketplace: install one mod or both. It is an independent project, not made by or affiliated with Anthropic.
 
-## mod 清單
+[繁體中文](README.zh-TW.md)
 
-| mod | 用途 |
-| --- | --- |
-| [statusbar](statusbar/README.md) | 輸入框下方的狀態列：模型、effort，以及 ctx、5 小時、7 天、Fable 用量 |
-| [tidy](tidy/README.md) | Claude 寫的文字都留著，文字之間的工具呼叫和思考每一段收成一行 `› 處理了 N 秒` |
+![Claude Code with both mods: the work is one line, "Worked 15s · read 4 files · edited 2 files · ran 2 commands", between what Claude wrote, and the model, effort and usage are under the prompt](docs/images/overview.png)
 
-### statusbar
+## The mods
 
-輸入框下方的兩列：左邊是模型和 effort，右邊是 ctx、7 天、5 小時、Fable 的用量。
-
-![statusbar 截圖：輸入框下方兩列，左邊是模型與 effort，右邊是 ctx、7d、5h、Fable 的用量條](statusbar/docs/screenshot.png)
+| Mod | What it does |
+|---|---|
+| [tidy](tidy/README.md) | folds each stretch of tool calls and thinking into one line, and keeps everything Claude writes to you |
+| [statusbar](statusbar/README.md) | shows the model, the effort and your usage under the prompt |
 
 ### tidy
 
-標著 `✻` 的是 Claude 寫的文字（先寫的查法和最後的回答）；中間那行 `› 處理了 9 秒` 是收起來的工作過程，點一下才展開。
+- one line for each stretch of work: how long it took, and how many files and commands
+- a click opens the work, another click folds it
+- while Claude works, the line shows the time and the current step
+- your messages, and the questions Claude asks you, stay as they are
 
-![tidy 截圖：Claude 先寫了查法，接著的工作收成「› 處理了 9 秒」一行，最後的回答留在下面](tidy/docs/collapsed.png)
+![The same work after a click: the edits and commands are indented under the line](tidy/docs/expanded.png)
 
-## 安裝
+### statusbar
 
-在 Claude Code 的輸入框輸入（把 `<mod>` 換成上表的名稱）：
+- how full the context is, and your 5-hour, 7-day and Fable usage with the reset times
+- the model and the effort, each with a button that opens its menu
+- buttons to compact, to continue, to clear the conversation and to empty the prompt box
+- a narrow layout for a terminal of less than 85 columns
 
+![The two rows under the prompt: model and effort on the left, then the context, 7-day, 5-hour and Fable usage](statusbar/docs/screenshot.png)
+
+## Install
+
+You need Claude Code 2.1.290 or later. In its prompt, type the line of the mod you want:
+
+```text
+/plugin install tidy --marketplace MomoChenisMe/claude-code-mods
+/plugin install statusbar --marketplace MomoChenisMe/claude-code-mods
 ```
-/plugin install <mod> --marketplace MomoChenisMe/claude-code-mods
-```
 
-第一次會問要不要加入 `github:MomoChenisMe/claude-code-mods` 這個 marketplace，回答 `y`；範圍選 user，每個專案都會載入。
+The first time, Claude Code asks to add this marketplace: answer `y`. Pick the user scope to have the mod in every project.
 
-更新：執行 `claude plugin update <mod>`，再重開 Claude Code。
+tidy draws its lines in Traditional Chinese until you set its language to `en`, on the settings screen at install or later in `/config`.
 
-## 需求
+The buttons and the lines you click need the fullscreen layout: `"tui": "fullscreen"` in `settings.json`.
 
-- Claude Code 2.1.290 以上（以 2.1.354 測試）。mod 的 API 目前是 early access，Claude Code 改版時，mod 可能要跟著更新。
+To update a mod, run `claude plugin update <mod>` and restart Claude Code. To remove it, run `claude plugin uninstall <mod>`.
 
-## 開發
+## Settings
 
-每個 mod 是一個資料夾：`.claude-plugin/plugin.json`、`hooks/`（程式）、`types/`（狀態值型別）、`tests/`。
+Both are in `/config`.
 
-```bash
+| Mod | Setting | What it changes |
+|---|---|---|
+| tidy | Language | the language of its lines: `zh-TW` (default) or `en` |
+| statusbar | Usage bars | whether a bar is beside each percentage: on by default |
+
+## What they do not do
+
+- tidy does not change the conversation or what Claude reads. It only changes how the screen is drawn, and `ctrl+o` still opens the full record.
+- statusbar uses none of your usage to show it. It reads the numbers with `claude -p /usage`, which does not call a model.
+- They do not promise to fit every Claude Code release. The mod API is in early access, so a release can make an update of a mod necessary.
+
+Each mod's page lists its known limits and the versions it was tested on.
+
+## Develop
+
+```sh
 claude plugin validate <mod>
 claude plugin test <mod>
 ```
 
-本機開發時，把這個 repo 加成本地 marketplace 再安裝。Claude Code 會直接讀工作目錄，改完執行 `/reload-plugins` 就生效：
+| Part | What it is |
+|---|---|
+| `<mod>/.claude-plugin/plugin.json` | the name, the version and the settings |
+| `<mod>/hooks/` | the code |
+| `<mod>/types/` | the types of its state |
+| `<mod>/tests/` | the tests |
+| `.claude-plugin/marketplace.json` | the list of mods: a new mod needs an entry here |
 
-```bash
-claude plugin marketplace add <這個 repo 的路徑>
+To try your edits, install from your clone. Claude Code then reads the working tree, and `/reload-plugins` applies an edit:
+
+```sh
+claude plugin marketplace add <path to your clone>
 claude plugin install <mod>@claude-code-mods
 ```
 
-Claude Code 載入 mod 後，會在 `<mod>/.claude-plugin/types/` 產生型別檔（已列入 `.gitignore`）。之後用 TypeScript 執行 `tsc -p <mod>` 就能做型別檢查。
+Once Claude Code has loaded a mod, its API types are in `<mod>/.claude-plugin/types/` (git ignores them), and `tsc -p <mod>` checks the types.
 
-新增 mod：建立新資料夾，再在 `.claude-plugin/marketplace.json` 的 `plugins` 加一筆。
+## License
+
+[MIT](LICENSE)

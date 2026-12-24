@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "claude-code-mods",
-  "description": "MomoChen's mods for Claude Code",
+  "description": "Mods that make Claude Code easier to follow: tidy folds the tool calls and keeps what Claude tells you, statusbar shows the model, effort, context and usage under the prompt.",
   "owner": { "name": "MomoChen" },
   "plugins": [
     {

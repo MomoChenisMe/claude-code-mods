@@ -1,96 +1,96 @@
-# tidy：把 Claude Code 的工作過程收起來
+# tidy: fold away Claude Code's work in progress
 
-[English](README.en.md)
+[繁體中文](README.zh-TW.md)
 
-Claude 寫給你的文字都留著；文字之間的工具呼叫和思考，每一段收成一行，點一下才展開。
+Everything that Claude writes to you stays. The tool calls and the thinking between those texts fold, one line for each stretch of work, and each line opens on a click. The labels are in Traditional Chinese by default; set `language` to `en` for the English labels on this page (see [Settings](#settings)).
 
-## 功能
+## Features
 
-### 1. 過程收成一行
+### 1. The work folds into one line
 
-Claude 寫的每一段文字都留在對話裡。夾在文字之間的工具呼叫和結果、畫在畫面上的思考內容，以及工作中送來的訊息，每一段收成一行 `› 處理了 N 秒`。
+Every text that Claude writes stays in the conversation. Between two texts, the tool calls and results, the thinking that the screen shows and the messages that arrive while Claude works fold into one `› Worked Ns` line for each stretch.
 
-![tidy 截圖：Claude 先寫了一段說明，接著的工作收成「› 處理了」一行，最後的回覆留在下面，文字開頭都標著 ✻](docs/collapsed.png)
+![tidy screenshot: Claude writes its plan first, the work after it folds into the line "› Worked 15s · read 4 files · edited 2 files · ran 2 commands", and the answer stays below; each text starts with ✻](docs/collapsed.png)
 
-- **你的訊息**：維持 Claude Code 原本的灰底樣式，tidy 不改。
-- **Claude 寫的文字**：開頭的圓點換成橘色粗體的 `✻`，換行的部分縮排兩格對齊。先寫說明再做事時，說明也留著。
-- 每一段的時間從前一段文字算到後一段文字，後面寫這一段做了什麼：`› 處理了 1 分 23 秒 · 讀 5 檔 · 改 2 檔 · 執行 3 次`。讀和改算的是不重複的檔案，其他算次數。有工具出錯時，時間後面加上 `1 個錯誤`。
-- **問你問題時**（AskUserQuestion、批准計畫的 ExitPlanMode）：問題照原樣留在對話裡，不收進任何一段。下一段的時間從你回答之後才開始算。
-- **Claude 工作中你插的話**：照原樣留在對話裡，並把過程切成前後兩段。
-- 原本每輪結尾的 `Worked for …` 不再顯示，因為時間已經寫在各段的那一行。還有背景 subagent 沒跑完時的 `Waiting for 1 background agent to finish` 會留著。
+- **Your message**: keeps Claude Code's own grey style. tidy does not change it.
+- **Claude's texts**: the leading dot becomes a bold orange `✻`, and wrapped lines indent two cells to align. When Claude writes a note before it starts to work, the note stays too.
+- The time of each stretch counts from the text before it to the text after it. After the time, the line says what the stretch did: `› Worked 1m 23s · read 5 files · edited 2 files · ran 3 commands`. Reads and edits count different files; the others count calls. When a tool fails, the number of errors comes after the time.
+- **When Claude asks you something** (AskUserQuestion, or ExitPlanMode to approve a plan): the question stays in the conversation and does not fold into a stretch. The time of the next stretch starts after your answer.
+- **A message that you send while Claude works** stays in the conversation and splits the work into two stretches, before and after it.
+- The `Worked for …` line at the end of each turn is hidden, because the time is already on the folded lines. The line `Waiting for 1 background agent to finish` stays while a background subagent still runs.
 
-### 2. 點開看過程
+### 2. Open the work
 
-點 `›` 變成 `⌄`，這一段過程照原樣顯示，縮排兩格放在這一行底下。再點一次就收起來。每一段各自展開、收起。
+Click `›` and it turns into `⌄`. That stretch of work shows as Claude Code draws it, indented two cells under the line. Click again to fold it. Each stretch opens and folds on its own.
 
-![tidy 截圖：點開後，這一段過程縮排在「⌄ 處理了」底下](docs/expanded.png)
+![tidy screenshot: after a click, the edits and commands are indented under the "⌄ Worked 15s" line](docs/expanded.png)
 
-展開的內容很長、捲到看不見 `⌄ 處理了` 那一行時，輸入框上方會出現一列 `⌄ 處理了 N 秒 · ⌃ 收起`。按 `⌃ 收起` 就收起這一段，並把畫面捲回它的那一行，不用自己捲回去找。捲回看得到那一行時，這一列就消失。
+When the opened work is long and you scroll so far that the `⌄ Worked` line is out of view, a `⌄ Worked Ns · ⌃ Collapse` row shows above the prompt. Press `⌃ Collapse` to fold that stretch and scroll back to its line, so you do not have to scroll back yourself. When the line is in view again, the row goes away.
 
-![tidy 截圖：捲到展開內容的中間，輸入框上方出現「⌄ 處理了 · ⌃ 收起」](docs/sticky.png)
+![tidy screenshot: in the middle of the opened work, the row "⌄ Worked 15s · ⌃ Collapse" shows above the prompt](docs/sticky.png)
 
-### 3. 工作中顯示經過的時間與目前的動作
+### 3. The elapsed time and the current step while Claude works
 
-Claude 還在工作時，正在進行的那一段寫成 `› 處理中 N 秒 · 目前的動作`：
+While Claude works, the stretch in progress reads `› Working Ns · <current step>`:
 
-![tidy 截圖：工作中的標頭寫著「處理中 6 秒 · 執行：Wait twelve seconds」](docs/working.png)
+![tidy screenshot: while Claude works, the line reads "Working 3s · Run: npm test"](docs/working.png)
 
-- 時間從這一段開始算（前一段文字、你插的話或你的回答之後，第一段從這一輪開始），每秒更新。這一段結束後換成 `› 處理了 N 秒`。
-- 工具在跑時寫工具和參數，例如 `執行：Run the tests`、`讀取 register.tsx`。同時跑好幾個時加上「等 n 項」。
-- 工具跑完後保留最近一個動作，直到下一個工具開始，或模型寫出新的思考（顯示思考的第一句）。
-- 太長時截成一行。
+- The time counts from the start of the stretch (after the text, your message or your answer before it; the first stretch starts with the turn) and changes every second. When the stretch ends, the line changes to `› Worked Ns`.
+- While a tool runs, the line names the tool and its argument, for example `Run: Run the tests` or `Read register.tsx`. With several tools at once it adds "and n more".
+- After a tool finishes, the line keeps the latest step until the next tool starts or the model writes new thinking (it then shows the first sentence of that thinking).
+- A long line is cut to fit one row.
 
-### 4. subagent 回報卡片
+### 4. Subagent report cards
 
-回答之後才送來的 subagent 回報會讓 Claude 開始新的一輪，所以留在對話裡，畫成一行卡片：類型、任務說明，以及完成通知帶來的狀態和時間。
+A subagent report that arrives after the answer starts a new turn, so it stays in the conversation as a one-row card: the type, the task description, and the status and time from the finish notice. The two pictures below show the Chinese labels: 完成 is "completed" and 回報 is "Report".
 
-![tidy 截圖：subagent 的回報畫成一行卡片「◆ Explore · 整理 statusbar 的按鈕 · 完成 5 秒 › 回報」](docs/card.png)
+![tidy screenshot: a subagent report drawn as the one-row card "◆ Explore · 整理 statusbar 的按鈕 · 完成 5 秒 › 回報"](docs/card.png)
 
-點一下這一列，回報全文縮排兩格展開在底下（Claude Code 會替展開的這一則加上淺灰底）；再點一下收起。subagent 失敗或被停止時，`◆` 和狀態是紅色。
+Click the row to show the full report under it, indented two cells; Claude Code gives the opened message a light grey background. Click again to fold it. When the subagent failed or was stopped, the `◆` and the status are red.
 
-![tidy 截圖：點一下卡片，回報全文縮排兩格展開在底下](docs/report.png)
+![tidy screenshot: after a click, the full report is indented two cells under the card](docs/report.png)
 
-### 5. 其他一起收起來的列
+### 5. Other rows that fold away
 
-- 執行中指令下方的 `(ctrl+b to run in background)` 提示。
-- 工作中送來的 subagent 回報（`Message from @…`），收進那時候的那一段過程。
-- 背景工作完成的通知（`Agent "…" finished`、`Background command "…" completed`）：工作中送來的收進那時候的那一段；回答之後才送來的，收進開這個工作的那一段。
+- The `(ctrl+b to run in background)` hint under a running command.
+- A subagent report (`Message from @…`) that arrives while Claude works. It folds into the stretch of work at that time.
+- The notice that a background task finished (`Agent "…" finished`, `Background command "…" completed`). One that arrives while Claude works folds into the stretch at that time. One that arrives after the answer folds into the stretch that started the task.
 
-## 需求
+## Requirements
 
-- Claude Code 2.1.290 以上（以 2.1.291、2.1.292、2.1.354、2.1.357 測試）。mod 的 API 目前是 early access，Claude Code 改版時，這個 mod 可能要跟著更新。
-- 用滑鼠點 `›` 展開需要 Claude Code 的全螢幕版面（settings.json 的 `"tui": "fullscreen"`）。沒開全螢幕時，過程一樣會收起來，只是點了沒有反應。
+- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292, 2.1.354 and 2.1.357). The mod API is in early access, so this mod may need an update when Claude Code changes.
+- Clicking `›` needs Claude Code's fullscreen layout (`"tui": "fullscreen"` in settings.json). Without it the work still folds, but the click does nothing.
 
-## 安裝
+## Install
 
-在 Claude Code 的輸入框輸入：
+Type this in the Claude Code prompt:
 
 ```
 /plugin install tidy --marketplace MomoChenisMe/claude-code-mods
 ```
 
-第一次會問要不要加入 `github:MomoChenisMe/claude-code-mods` 這個 marketplace，回答 `y`；範圍選 user，每個專案都會載入。
+The first time, Claude Code asks whether to add the `github:MomoChenisMe/claude-code-mods` marketplace. Answer `y`, and pick the user scope so every project loads it.
 
-不想用時，執行 `/plugin` 把 tidy 停用，畫面就恢復原樣。
+To stop using it, disable tidy in `/plugin`. The screen goes back to how Claude Code draws it.
 
-## 設定
+## Settings
 
-- **language**（預設 `zh-TW`）：標頭、卡片與收起鈕的語言，可以改成 `en`。在 `/config` 找到 tidy 的 Language 切換；安裝時的設定畫面也能改。
+- **language** (`zh-TW` by default): the language of the folded lines, the cards and the fold button. Set it to `en` for English. Change it as tidy's Language in `/config`, or on the settings screen at install.
 
-## 已知限制
+## Known limits
 
-- 只整理載入 tidy 之後的對話：載入前就在畫面上的列維持原樣。
-- `--resume`、`/resume`、`/branch` 之後，最近 100 輪會照樣收合（工作特別多時會少一些）。tidy 為此在對話紀錄檔裡每輪多存一份摘要：列的 id、時間，以及檔案路徑的指紋，不含內容，也不會送給模型。0.5.0 之前的對話沒有這份摘要，接回後維持原樣；subagent 回報卡片接回後也恢復成 Claude Code 原本的樣子。
-- 權限詢問、問答視窗、斜線指令的輸出照常顯示。
-- 同時開好幾個 subagent 時，Claude Code 把它們畫成一列 `N background agents launched`。這一列 mod 畫不到，收不起來；這種段落的 `› 處理了` 會畫在緊接著的文字上面。
-- 離開一陣子回來時出現的 `※ recap:` 摘要也是 Claude Code 自己畫的，收不起來。不想看可以在 `/config` 關掉 recap。
-- 只改畫面：對話紀錄與模型讀到的內容都不變。`ctrl+o` 打開的完整紀錄照樣列出每個工具呼叫和結果，只有一個例外：點開過裡面某一列（例如被截斷的輸出）、又收起來的那一段，在完整紀錄裡也是收著的，按它的 `›` 就能展開。
+- tidy only folds the conversation after it loads. Rows that were on screen before it loaded stay as they were.
+- After `--resume`, `/resume` and `/branch`, the latest 100 turns stay folded (fewer when the turns are very long). For this, tidy keeps a short record of each turn in the transcript file: row ids, times and fingerprints of file paths. The record has no content and does not go to the model. Conversations from before 0.5.0 have no such record and stay as they were. Subagent report cards go back to Claude Code's own look.
+- Permission prompts, question dialogs and slash command output show as usual.
+- When Claude starts several subagents at once, Claude Code draws them as one `N background agents launched` row. A mod cannot draw over that row, so it stays. For such a stretch, the `›` line shows above the text that comes next.
+- The `※ recap:` summary that shows when you come back after some time is also drawn by Claude Code itself and stays. To turn it off, use `/config`.
+- tidy changes the drawing only: the transcript and what the model reads stay the same. The full record that `ctrl+o` opens still lists every tool call and result, with one exception: if you opened a row inside a stretch (for example a cut output) and then folded that stretch, it is folded in the full record too. Click its `›` to open it.
 
-## 開發
+## Develop
 
 ```bash
 claude plugin validate tidy
 claude plugin test tidy
 ```
 
-本機開發方式見 [repo 的 README](../README.md#開發)。
+For local development, see the [repository README](../README.md#develop).
