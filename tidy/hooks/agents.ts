@@ -19,6 +19,3 @@ export const noticeOf = (content: readonly Block[]) => {
   const ms = tag('duration_ms')
   return id === undefined ? null : { id, status: tag('status') ?? null, durationMs: ms === undefined ? null : Number(ms) }
 }
-
-// 狀態在卡片上的寫法；其他字照原樣。
-export const STATUS: Record<string, string> = { completed: '完成', failed: '失敗', killed: '已停止' }

@@ -2,7 +2,7 @@
 
 [繁體中文](README.md)
 
-Everything that Claude writes to you stays. The tool calls and the thinking between those texts fold, one line for each stretch of work, and each line opens on a click. The labels are in Traditional Chinese for now.
+Everything that Claude writes to you stays. The tool calls and the thinking between those texts fold, one line for each stretch of work, and each line opens on a click. The labels are in Traditional Chinese by default; set `language` to `en` for English (see [Settings](#settings)). The examples on this page show the Chinese labels.
 
 ## Features
 
@@ -14,8 +14,9 @@ Every text that Claude writes stays in the conversation. Between two texts, the 
 
 - **Your message**: keeps Claude Code's own grey style. tidy does not change it.
 - **Claude's texts**: the leading dot becomes a bold orange `✻`, and wrapped lines indent two cells to align. When Claude writes a note before it starts to work, the note stays too.
-- The time of each stretch counts from the text before it to the text after it. When a tool fails, the line adds the count: `› 處理了 1 分 23 秒 · 1 個錯誤` ("1 min 23 s · 1 error").
-- **When Claude asks you something** (AskUserQuestion, or ExitPlanMode to approve a plan): the question stays in the conversation and does not fold into a stretch.
+- The time of each stretch counts from the text before it to the text after it. After the time, the line says what the stretch did: `› 處理了 1 分 23 秒 · 讀 5 檔 · 改 2 檔 · 執行 3 次` (in English: `› Worked 1m 23s · read 5 files · edited 2 files · ran 3 commands`). Reads and edits count different files; the others count calls. When a tool fails, the number of errors comes after the time.
+- **When Claude asks you something** (AskUserQuestion, or ExitPlanMode to approve a plan): the question stays in the conversation and does not fold into a stretch. The time of the next stretch starts after your answer.
+- **A message that you send while Claude works** stays in the conversation and splits the work into two stretches, before and after it.
 - The `Worked for …` line at the end of each turn is hidden, because the time is already on the folded lines. The line `Waiting for 1 background agent to finish` stays while a background subagent still runs.
 
 ### 2. Open the work
@@ -34,7 +35,7 @@ While Claude works, the stretch in progress reads `› 處理中 N 秒 · <curre
 
 ![tidy screenshot: while Claude works, the line reads "處理中 6 秒 · 執行：Wait twelve seconds"](docs/working.png)
 
-- The time counts from the start of the stretch (after the text before it; the first stretch starts with the turn) and changes every second. When the stretch ends, the line changes to `› 處理了 N 秒`.
+- The time counts from the start of the stretch (after the text, your message or your answer before it; the first stretch starts with the turn) and changes every second. When the stretch ends, the line changes to `› 處理了 N 秒`.
 - While a tool runs, the line names the tool and its argument, for example `執行：Run the tests` ("run: …") or `讀取 register.tsx` ("read …"). With several tools at once it adds "等 n 項" ("and n more").
 - After a tool finishes, the line keeps the latest step until the next tool starts or the model writes new thinking (it then shows the first sentence of that thinking).
 - A long line is cut to fit one row.
@@ -57,7 +58,7 @@ Click the row to show the full report under it, indented two cells; Claude Code 
 
 ## Requirements
 
-- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292 and 2.1.354). The mod API is in early access, so this mod may need an update when Claude Code changes.
+- Claude Code 2.1.290 or later (tested with 2.1.291, 2.1.292, 2.1.354 and 2.1.357). The mod API is in early access, so this mod may need an update when Claude Code changes.
 - Clicking `›` needs Claude Code's fullscreen layout (`"tui": "fullscreen"` in settings.json). Without it the work still folds, but the click does nothing.
 
 ## Install
@@ -72,9 +73,14 @@ The first time, Claude Code asks whether to add the `github:MomoChenisMe/claude-
 
 To stop using it, disable tidy in `/plugin`. The screen goes back to how Claude Code draws it.
 
+## Settings
+
+- **language** (`zh-TW` by default): the language of the folded lines, the cards and the fold button. Set it to `en` for English. Change it as tidy's Language in `/config`, or on the settings screen at install.
+
 ## Known limits
 
-- tidy only folds the conversation after it loads. Rows that were on screen before it loaded, and old conversations you bring back with `--resume`, stay as they were.
+- tidy only folds the conversation after it loads. Rows that were on screen before it loaded stay as they were.
+- After `--resume`, `/resume` and `/branch`, the latest 100 turns stay folded (fewer when the turns are very long). For this, tidy keeps a short record of each turn in the transcript file: row ids, times and fingerprints of file paths. The record has no content and does not go to the model. Conversations from before 0.5.0 have no such record and stay as they were. Subagent report cards go back to Claude Code's own look.
 - Permission prompts, question dialogs and slash command output show as usual.
 - When Claude starts several subagents at once, Claude Code draws them as one `N background agents launched` row. A mod cannot draw over that row, so it stays. For such a stretch, the `›` line shows above the text that comes next.
 - The `※ recap:` summary that shows when you come back after some time is also drawn by Claude Code itself and stays. To turn it off, use `/config`.

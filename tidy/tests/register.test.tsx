@@ -2,10 +2,11 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, MockClock } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import type { Turn } from '../types'
+import type { Row, Turn } from '../types'
 
 import { noticeOf, senderOf } from '../hooks/agents'
-import { addNote, addRow, describe, duration, endTurn, firstSentence, fit, startTurn, textKey, views } from '../hooks/turns'
+import { setLanguage } from '../hooks/texts'
+import { addNote, addRow, describe, duration, endTurn, firstSentence, fit, keptOf, startTurn, textKey, views } from '../hooks/turns'
 
 const text = (t: string) => ({ type: 'text', text: t })
 const toolUse = (id: string) => ({ type: 'tool_use', id, name: 'Bash', input: {} })
@@ -31,7 +32,7 @@ test('依序記下一輪的列；模型寫的文字都留著，夾在中間的�
       id: 't1',
       rows: [
         { kind: 'text', id: 'a1', key: INTRO, at: 2_000 },
-        { kind: 'tools', ids: ['tu1'], at: 5_000, errors: 1 },
+        { kind: 'tools', ids: ['tu1'], did: ['run'], at: 5_000, errors: 1 },
         { kind: 'text', id: 'a3', key: DONE, at: 50_000 },
       ],
       durationMs: 83_000,
@@ -44,7 +45,7 @@ test('依序記下一輪的列；模型寫的文字都留著，夾在中間的�
   expect(views(all[0]!, [])).toEqual({
     a1: { kind: 'answer' },
     [INTRO]: { kind: 'answer' },
-    tu1: { kind: 'header', group: 'tu1', label: '處理了 48 秒 · 1 個錯誤', isOpen: false },
+    tu1: { kind: 'header', group: 'tu1', label: '處理了 48 秒 · 1 個錯誤 · 執行 1 次', isOpen: false },
     a3: { kind: 'answer' },
     [DONE]: { kind: 'answer' },
   })
@@ -89,9 +90,9 @@ test('先寫訊息再做事：每段文字都留著，文字之間的每段過�
   all = addRow(all, 'a4', 'assistant', [text('第六輪已落檔。')], 63_000)
   const done = endTurn(all, 't1', 70_000)[0]!
   const shown = views(done, ['tu2'])
-  expect(shown['tu1']).toEqual({ kind: 'header', group: 'tu1', label: '處理了 20 秒', isOpen: false })
+  expect(shown['tu1']).toEqual({ kind: 'header', group: 'tu1', label: '處理了 20 秒 · 執行 1 次', isOpen: false })
   expect(shown['a2']).toEqual({ kind: 'answer' })
-  expect(shown['tu2']).toEqual({ kind: 'header', group: 'tu2', label: '處理了 43 秒 · 1 個錯誤', isOpen: true })
+  expect(shown['tu2']).toEqual({ kind: 'header', group: 'tu2', label: '處理了 43 秒 · 1 個錯誤 · 執行 1 次', isOpen: true })
   expect(shown['a4']).toEqual({ kind: 'answer' })
   // 舊版記下、沒有時間的列：只有一段時用這一輪的時間，好幾段就不寫時間。
   const legacy: Turn = { id: 't2', rows: [{ kind: 'tools', ids: ['x1'] }, { kind: 'text', id: 'y', key: 'k' }], durationMs: 9_000 }
@@ -110,11 +111,11 @@ test('subagent：一輪進行中送進來的訊息是過程；同時開好幾個
   one = addNote(one, 'n1', 2_000)
   one = addRow(one, 'd2', 'assistant', [text('它回報了。')], 3_000)
   expect(one[0]!.rows).toEqual([
-    { kind: 'tools', ids: ['ag1'], agents: true, at: 1_000 },
+    { kind: 'tools', ids: ['ag1'], did: ['agent'], agents: true, at: 1_000 },
     { kind: 'note', id: 'n1', at: 2_000 },
     { kind: 'text', id: 'd2', key: textKey('它回報了。'), at: 3_000 },
   ])
-  expect(views(one[0]!, [])['ag1']).toEqual({ kind: 'header', group: 'ag1', label: '處理了 3 秒', isOpen: false })
+  expect(views(one[0]!, [])['ag1']).toEqual({ kind: 'header', group: 'ag1', label: '處理了 3 秒 · subagent 1 個', isOpen: false })
   expect(views(one[0]!, [])['n1']).toEqual({ kind: 'work', group: 'ag1', isOpen: false })
   expect(views(one[0]!, [])['d2']).toEqual(answer)
 
@@ -134,7 +135,7 @@ test('subagent：一輪進行中送進來的訊息是過程；同時開好幾個
   lead = addRow(lead, 'g2', 'assistant', [agent('ag7')], 2_000)
   lead = addRow(lead, 'g3', 'assistant', [text('已開')], 7_000)
   expect(views(lead[0]!, [])['ag6']).toEqual({ kind: 'work', group: 'ag6', isOpen: false })
-  expect(views(lead[0]!, [])['g3']).toEqual({ kind: 'answer', header: { group: 'ag6', label: '處理了 7 秒', isOpen: false } })
+  expect(views(lead[0]!, [])['g3']).toEqual({ kind: 'answer', header: { group: 'ag6', label: '處理了 7 秒 · subagent 2 個', isOpen: false } })
 
   // 後面也沒有文字：照原樣，免得藏起來卻點不開。
   let bare = startTurn([], 't6', 0)
@@ -175,7 +176,7 @@ test('「處理中」後面的動作：正在跑的工具，沒有工具在跑�
   expect(label(all)).toBe('處理中 · 兩個檔案都看完了。')
   // 文字留在對話裡，這一段就結束了。
   all = addRow(all, 'a4', 'assistant', [text('改好了。')], 9_000)
-  expect(label(all)).toBe('處理了 8 秒')
+  expect(label(all)).toBe('處理了 8 秒 · 讀 2 檔')
 })
 
 test('「處理中」後面寫已經過了多久；舊版記下、沒有開始時間的輪次不寫', () => {
@@ -215,7 +216,7 @@ test('問你問題：AskUserQuestion 不收進過程，前面的說明與後面�
   all = addRow(all, 'a3', 'assistant', [ask('q1')], 6_000)
   expect(all[0]!.rows.at(-1)).toEqual({ kind: 'tools', ids: ['q1'], ask: true, at: 6_000 })
   const waiting = views(all[0]!, [])
-  expect(waiting['b1']).toEqual({ kind: 'header', group: 'b1', label: '處理了 5 秒', isOpen: false })
+  expect(waiting['b1']).toEqual({ kind: 'header', group: 'b1', label: '處理了 5 秒 · 執行 1 次', isOpen: false })
   expect(waiting['a2']).toEqual(answer)
   expect(waiting['q1']).toEqual(answer)
   // 問題直接接在工具後面時，問題也把過程切開。
@@ -223,8 +224,53 @@ test('問你問題：AskUserQuestion 不收進過程，前面的說明與後面�
   all = addRow(all, 'a4', 'assistant', [bash('b2')], 22_000)
   all = addRow(all, 'a5', 'assistant', [ask('q2')], 25_000)
   const asked = views(all[0]!, [])
-  expect(asked['b2']).toEqual({ kind: 'header', group: 'b2', label: '處理了 19 秒', isOpen: false })
+  // 時間從你回答的那一刻（20 秒）算起，不含等你回答的 14 秒。
+  expect(asked['b2']).toEqual({ kind: 'header', group: 'b2', label: '處理了 5 秒 · 執行 1 次', isOpen: false })
   expect(asked['q2']).toEqual(answer)
+})
+
+test('標頭寫這一段做了什麼：讀檔與改檔算不重複的檔案，其他算次數', () => {
+  const call = (id: string, name: string, input: Record<string, unknown> = {}) => ({ type: 'tool_use', id, name, input })
+  let all = startTurn([], 't1', 0)
+  all = addRow(all, 'a1', 'assistant', [call('c1', 'Read', { file_path: '/repo/a.ts' }), call('c2', 'Read', { file_path: '/repo/b.ts' })], 1_000)
+  all = addRow(all, 'a2', 'assistant', [call('c3', 'Read', { file_path: '/repo/a.ts' }), call('c4', 'Grep', { pattern: 'x' })], 2_000)
+  all = addRow(all, 'a3', 'assistant', [call('c5', 'Edit', { file_path: '/repo/a.ts' }), call('c6', 'Write', { file_path: '/repo/a.ts' })], 3_000)
+  all = addRow(all, 'a4', 'assistant', [call('c7', 'Bash'), call('c8', 'Bash'), call('c9', 'WebSearch', { query: 'q' }), call('c10', 'TodoWrite')], 4_000)
+  all = addRow(all, 'a5', 'assistant', [text('好了。')], 10_000)
+  const label = () => (views(all[0]!, [])['c1'] as { label: string }).label
+  expect(label()).toBe('處理了 10 秒 · 讀 2 檔 · 改 1 檔 · 執行 2 次 · 搜尋 1 次 · 查網頁 1 次 · 其他 1 次')
+  // 存下的是路徑的指紋，不是路徑。
+  expect(JSON.stringify(all)).not.toContain('/repo/')
+
+  setLanguage('en')
+  expect(label()).toBe('Worked 10s · read 2 files · edited 1 file · ran 2 commands · 1 search · 1 web lookup · 1 other call')
+  expect(describe('Read', { file_path: '/repo/a.ts' })).toBe('Read a.ts')
+  expect(describe('AskUserQuestion', {})).toBe('Waiting for your answer')
+  expect(duration(3_720_000)).toBe('1h 2m')
+  setLanguage('zh-TW')
+  expect(duration(3_720_000)).toBe('1 小時 2 分')
+})
+
+test('你在一輪進行中插的話把過程切開：後面的工作自成一段，時間從插話算起', () => {
+  let all = startTurn([], 't1', 0)
+  all = addRow(all, 'a1', 'assistant', [toolUse('b1')], 1_000)
+  all = addNote(all, 'p1', 8_000, 'said')
+  all = addRow(all, 'a2', 'assistant', [toolUse('b2')], 10_000)
+  all = addRow(all, 'a3', 'assistant', [text('好了。')], 13_000)
+  const shown = views(endTurn(all, 't1', 13_000)[0]!, [])
+  expect(shown['b1']).toEqual({ kind: 'header', group: 'b1', label: '處理了 8 秒 · 執行 1 次', isOpen: false })
+  expect(shown['p1']).toEqual({ kind: 'answer' })
+  expect(shown['b2']).toEqual({ kind: 'header', group: 'b2', label: '處理了 5 秒 · 執行 1 次', isOpen: false })
+})
+
+test('跟著對話存的輪次：最近 100 輪、總量有上限，太大的一輪跳過', () => {
+  const turn = (id: string, rows: Row[] = []): Turn => ({ id, rows, durationMs: 1, startedAt: 0 })
+  const many = Array.from({ length: 150 }, (_, n) => turn(`t${n}`))
+  expect(keptOf(many)).toHaveLength(100)
+  expect(keptOf(many)[0]).toBe('t149')
+  const big = (id: string, chars: number) => turn(id, [{ kind: 'note', id: 'x'.repeat(chars) }])
+  expect(keptOf([turn('a'), big('b', 95_000), turn('c')])).toEqual(['c', 'a'])
+  expect(keptOf([turn('a'), big('b', 80_000), big('c', 80_000), big('d', 80_000), big('e', 80_000)])).toEqual(['e', 'd', 'c'])
 })
 
 test('標頭上的動作只有一行：換行收成空白，剛好放得下就不截', () => {
@@ -315,7 +361,7 @@ test('過程收成一行「› 處理了」，按下去展開；文字開頭標�
       ...ROW,
     },
   })
-  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 23 秒 · 1 個錯誤' })).toBeDefined()
+  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 23 秒 · 1 個錯誤 · 執行 1 次' })).toBeDefined()
   expect(await tools.find({ type: 'Text', text: 'Ran 1 shell command' })).toBeUndefined()
 
   // 執行中工具下方的「ctrl+b 放到背景」提示也跟著收起來。
@@ -339,7 +385,7 @@ test('過程收成一行「› 處理了」，按下去展開；文字開頭標�
   expect(await answer.find({ type: 'Text', text: /●/ })).toBeUndefined()
 
   await tools.press({ key: 'group:tu1' })
-  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '⌄ 處理了 1 分 23 秒 · 1 個錯誤' })).toBeDefined()
+  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '⌄ 處理了 1 分 23 秒 · 1 個錯誤 · 執行 1 次' })).toBeDefined()
   expect(await tools.find({ type: 'Text', text: 'Ran 1 shell command' })).toBeDefined()
   expect(await hint.find({ type: 'Text', text: /ctrl\+b/ })).toBeDefined()
 })
@@ -374,7 +420,7 @@ test('subagent 的回報與完成通知收進「› 處理了」；你的訊息�
     return <Text>{`msg ${e.props.text}`}</Text>
   })
   const append = (uuid: string, door: string, type: string, content: unknown[]) =>
-    $.session.append({ uuid, door, message: { type, content } } as never).catch(() => undefined)
+    $.session.append({ uuid, door, origin: { kind: door === 'delivery' ? 'peer' : 'model' }, message: { type, content } } as never).catch(() => undefined)
   const turn = $.turn as unknown as { start: (e: unknown) => Promise<unknown>; complete: (e: unknown) => Promise<unknown> }
   await turn.start({ text: '開一個 subagent', turnId: 't1' })
   await append('a1', 'response', 'assistant', [{ type: 'tool_use', id: 'ag1', name: 'Agent', input: {} }])
@@ -445,7 +491,7 @@ test('同時開好幾個 subagent 的一輪，「› 處理了」畫在回答上
     requestId: 'a3',
     props: { text: '已開', isFirstOfReply: true, ...ROW },
   })
-  expect(await answer.find({ type: 'Button', key: 'group:ag1', text: '› 處理了 7 秒' })).toBeDefined()
+  expect(await answer.find({ type: 'Button', key: 'group:ag1', text: '› 處理了 7 秒 · subagent 2 個' })).toBeDefined()
   expect(await answer.find({ type: 'Text', text: '✻' })).toBeDefined()
 
   const done = await $.ui.mount({
@@ -463,7 +509,7 @@ test('同時開好幾個 subagent 的一輪，「› 處理了」畫在回答上
   })
   expect(await done.find({ type: 'Text', text: /finished/ })).toBeUndefined()
   await answer.press({ key: 'group:ag1' })
-  expect(await answer.find({ type: 'Button', key: 'group:ag1', text: '⌄ 處理了 7 秒' })).toBeDefined()
+  expect(await answer.find({ type: 'Button', key: 'group:ag1', text: '⌄ 處理了 7 秒 · subagent 2 個' })).toBeDefined()
   expect(await done.find({ type: 'Text', text: /finished/ })).toBeDefined()
 })
 
@@ -544,9 +590,9 @@ test('「處理中」後面的時間每秒往前走；這一輪結束就換成�
   expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理中 1 分 5 秒 · 執行指令' })).toBeDefined()
 
   await turn.complete({ turnId: 't1', durationMs: 65_000, answer: '', isAborted: false, reason: 'completed' })
-  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 5 秒' })).toBeDefined()
+  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 5 秒 · 執行 1 次' })).toBeDefined()
   await clock.advance(5_000)
-  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 5 秒' })).toBeDefined()
+  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 5 秒 · 執行 1 次' })).toBeDefined()
 })
 
 const BAND = {
@@ -579,7 +625,7 @@ test('展開的一段捲到標頭看不見、內容還在畫面上時，輸入�
   // 展開後往下捲：標頭那一列捲掉了，內容還在。
   await tools.press({ key: 'group:tu1' })
   await tools.redraw(props({ first: 6, last: 30, of: 40 }))
-  expect(await band.find({ type: 'Text', text: '⌄ 處理了 1 分 23 秒 · 1 個錯誤 · ' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '⌄ 處理了 1 分 23 秒 · 1 個錯誤 · 執行 1 次 · ' })).toBeDefined()
   expect(await band.find({ type: 'Button', key: 'unstick', text: '⌃ 收起' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: '技能列' })).toBeDefined()
 
@@ -589,7 +635,7 @@ test('展開的一段捲到標頭看不見、內容還在畫面上時，輸入�
 
   await tools.redraw(props({ first: 6, last: 30, of: 40 }))
   await band.press({ key: 'unstick' })
-  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 23 秒 · 1 個錯誤' })).toBeDefined()
+  expect(await tools.find({ type: 'Button', key: 'group:tu1', text: '› 處理了 1 分 23 秒 · 1 個錯誤 · 執行 1 次' })).toBeDefined()
   expect(await band.find({ type: 'Button', key: 'unstick' })).toBeUndefined()
 
   // 整段捲出畫面：不畫。
@@ -672,7 +718,7 @@ test('subagent 開始它自己的輪次時，主對話的這一段不會被切�
 
   const agent = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('ag1') })
   const shell = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolGroup', props: groupProps('tu1') })
-  expect(await agent.find({ type: 'Button', key: 'group:ag1', text: '› 處理了 2 秒' })).toBeDefined()
+  expect(await agent.find({ type: 'Button', key: 'group:ag1', text: '› 處理了 2 秒 · 執行 1 次 · subagent 1 個' })).toBeDefined()
   expect(await shell.find({ type: 'Button' })).toBeUndefined()
 })
 
@@ -708,10 +754,10 @@ test('點開展開中的一列（也是 isExpanded）：標頭還在；收起這
   const call = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('w1') })
   await call.press({ key: 'group:w1' })
   await call.redraw(callProps('w1', { isExpanded: true }))
-  expect(await call.find({ type: 'Button', key: 'group:w1', text: '⌄ 處理了 2 秒' })).toBeDefined()
+  expect(await call.find({ type: 'Button', key: 'group:w1', text: '⌄ 處理了 2 秒 · 執行 1 次' })).toBeDefined()
   expect(await call.find({ type: 'Text', text: 'call w1' })).toBeDefined()
   await call.press({ key: 'group:w1' })
-  expect(await call.find({ type: 'Button', key: 'group:w1', text: '› 處理了 2 秒' })).toBeDefined()
+  expect(await call.find({ type: 'Button', key: 'group:w1', text: '› 處理了 2 秒 · 執行 1 次' })).toBeDefined()
   expect(await call.find({ type: 'Text', text: 'call w1' })).toBeUndefined()
 })
 
@@ -780,7 +826,7 @@ test('好幾列和每秒的計時擠在一起時，每一列都記得到', async
   for (const id of ['c1', 'c2', 'c3']) {
     rows.push(await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', requestId: id, props: callProps(id) }))
   }
-  expect(await rows[0]!.find({ type: 'Button', text: '› 處理了 1 秒' })).toBeDefined()
+  expect(await rows[0]!.find({ type: 'Button', text: '› 處理了 1 秒 · 執行 3 次' })).toBeDefined()
   for (const row of rows) expect(await row.find({ type: 'Text', text: /call/ })).toBeUndefined()
 })
 
@@ -803,4 +849,55 @@ test('正在看 subagent 的對話時，不畫主對話的浮動列', async ($, 
   await band.redraw({ ...BAND.props, view: { agentId: 'x1' } })
   expect(await band.find({ type: 'Button', key: 'unstick' })).toBeUndefined()
   expect(await band.find({ type: 'Text', text: '技能列' })).toBeDefined()
+})
+
+test('插話走 delivery、origin 是 composer：畫面上後面的工作另有一行標頭', async ($, on) => {
+  const clock = mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '', turnId: 't1' })
+  await respond($, 'a1', [toolUse('b1')])
+  await clock.advance(3_000)
+  await $.session
+    .append({ uuid: 'p1', door: 'delivery', origin: { kind: 'composer' }, message: { type: 'attachment', name: 'queued_command', content: [text('等等')] } } as never)
+    .catch(() => undefined)
+  await respond($, 'a2', [toolUse('b2')])
+  await clock.advance(2_000)
+  await turn.complete({ turnId: 't1', durationMs: 5_000, answer: '', isAborted: false, reason: 'answer' })
+  for (const [id, label] of [['b1', '› 處理了 3 秒 · 執行 1 次'], ['b2', '› 處理了 2 秒 · 執行 1 次']] as const) {
+    const row = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', requestId: id, props: callProps(id) })
+    expect(await row.find({ type: 'Button', key: `group:${id}`, text: label })).toBeDefined()
+  }
+})
+
+// 測試的引擎沒有 state.set 可叫，所以引擎把它寫回來、照它收合的那一半只能在真的 session 裡驗證。
+test('做完的一輪跟著對話存，--resume 與 /branch 之後才接得回來', async ($, on) => {
+  const clock = mock.clock(on)
+  engineRows(on)
+  const written: { id?: string; value: unknown; lasts?: string }[] = []
+  on('state.set', { plugin: 'tidy', key: 'kept' }, ($, e, next) => {
+    written.push({ id: e.id, value: e.value, lasts: e.lasts })
+    return next(e)
+  })
+  const turn = turnsOf($)
+  await turn.start({ text: '', turnId: 't1' })
+  await respond($, 'a1', [toolUse('b1')])
+  await clock.advance(3_000)
+  await turn.complete({ turnId: 't1', durationMs: 3_000, answer: '', isAborted: false, reason: 'answer' })
+  expect(written).toEqual([
+    { id: 't1', lasts: 'transcript', value: { id: 't1', rows: [{ kind: 'tools', ids: ['b1'], did: ['run'], at: 0 }], durationMs: 3_000, startedAt: 0 } },
+  ])
+})
+
+test('設定 language 為 en 時，標頭與浮動列都是英文', { options: { language: 'en' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  engineRows(on)
+  const turn = turnsOf($)
+  await turn.start({ text: '', turnId: 't1' })
+  await respond($, 'a1', [toolUse('b1')])
+  const row = await $.ui.mount({ plugin: 'tidy', surface: 'terminal', component: 'ToolUse', props: callProps('b1') })
+  await clock.advance(4_000)
+  expect(await row.find({ type: 'Button', text: '› Working 4s · Run a command' })).toBeDefined()
+  await turn.complete({ turnId: 't1', durationMs: 4_000, answer: '', isAborted: false, reason: 'answer' })
+  expect(await row.find({ type: 'Button', text: '› Worked 4s · ran 1 command' })).toBeDefined()
 })

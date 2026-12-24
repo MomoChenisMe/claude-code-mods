@@ -3,12 +3,15 @@ import type { EngineInterface, Register, RenderElement, RenderViewport, ResolveI
 
 import type { Agent, Header, Turn, View } from '../types'
 
-import { noticeOf, senderOf, STATUS } from './agents'
-import { addNote, addRow, duration, endTurn, fit, groupOf, KEEP, startTurn, textKey, views } from './turns'
+import { noticeOf, senderOf } from './agents'
+import { setLanguage, t } from './texts'
+import { addNote, addRow, duration, endTurn, fit, groupOf, KEEP, keptOf, startTurn, textKey, views } from './turns'
 
 // 做完的輪次，與進行中的那一輪。每記一列都要重寫一次那個值，分開放才不會對話越長、每一列越慢。
 export const turns = atom({ plugin: 'tidy', key: 'turns' } as const, [] as Turn[])
 const current = atom({ plugin: 'tidy', key: 'current' } as const, null as Turn | null)
+// 做完的輪次跟著對話存的那一份，每輪一份：每輪只多寫自己那份，對話紀錄才不會越寫越大。
+const kept = atom({ plugin: 'tidy', key: 'kept' } as const, null as Turn | null)
 // 按「›」展開的過程（每段以它第一列的 id 記）。
 export const expanded = atom({ plugin: 'tidy', key: 'expanded' } as const, [] as string[])
 // 每一列自己的畫法。畫面只讀這一份，所以新增一列時只有變了的列重畫，長對話也不會拖慢。
@@ -61,9 +64,11 @@ const record = ($: EngineInterface, fn: (turn: Turn[]) => Turn[]) =>
 
 // 把一輪移到做完的那張表。超過保留輪數、被移出表的輪次改回照原樣畫：表裡沒有它，標頭就點不開了。
 const finish = async ($: EngineInterface, turn: Turn, durationMs: number) => {
-  const ended = endTurn([turn], turn.id, durationMs)[0]!
+  const { running: _running, recent: _recent, ...ended } = endTurn([turn], turn.id, durationMs)[0]!
+  let before: Turn[] = []
   let gone: Turn[] = []
-  await update($, turns, all => {
+  const after = await update($, turns, all => {
+    before = all
     const next = [...all, ended]
     gone = next.slice(0, -KEEP)
     return next.slice(-KEEP)
@@ -73,7 +78,32 @@ const finish = async ($: EngineInterface, turn: Turn, durationMs: number) => {
   for (const id of gone.flatMap(one => Object.keys(views(one, [])))) {
     await update($, memberOf(view, { requestId: id }), () => null)
   }
+  // 存不進去時這個 session 照常收合，只是接回時還原不了這一輪。
+  await keep($, before, after, ended).catch(() => undefined)
 }
+
+// 把做完的一輪跟著對話存，並放掉超出上限的舊輪次（寫入時不帶 lasts，就不再跟著對話存）。
+const keep = async ($: EngineInterface, before: Turn[], after: Turn[], ended: Turn) => {
+  const now = keptOf(after)
+  for (const id of keptOf(before).filter(one => !now.includes(one))) {
+    await update($, memberOf(kept, { requestId: id }), () => null)
+  }
+  if (now.includes(ended.id)) {
+    await update($, memberOf(kept, { requestId: ended.id }), () => ended, { lasts: 'transcript' })
+  }
+}
+
+// 引擎把存著的一輪寫回來（--resume、/resume、/branch，或倒轉對話）：併回輪次表，照它畫各列。
+const restore = async ($: EngineInterface, turn: Turn) => {
+  await update($, turns, all =>
+    [...all.filter(one => one.id !== turn.id), turn].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)),
+  )
+  await repaint($, null, turn)
+}
+
+// 對話紀錄是使用者改得到的檔案，寫回來的值先看過形狀。
+const isEndedTurn = (value: Turn | null): value is Turn =>
+  value !== null && typeof value.id === 'string' && Array.isArray(value.rows) && typeof value.durationMs === 'number'
 
 // 「處理中 12 秒」的時間每秒往前走：進行中的那一輪每秒重算一次，只有標頭那一列的畫法會變。
 // 這一輪結束（沒有進行中的輪次）就停。ticked 是上一次重算用的時間。
@@ -118,7 +148,7 @@ const toggle = ($: EngineInterface, group: string) =>
       after = ids.includes(group) ? ids.filter(one => one !== group) : [...ids, group]
       return after
     })
-    const turn = (await allTurns($)).find(t => t.rows.some(r => groupOf(r) === group))
+    const turn = (await allTurns($)).find(one => one.rows.some(r => groupOf(r) === group))
     if (turn !== undefined) {
       const now = await $.clock.now()
       await paint($, views(turn, before, now), views(turn, after, now))
@@ -287,7 +317,7 @@ const card = async ($: EngineInterface, e: Drawn, report: string, name: string |
   const status =
     info === null || info.status === null
       ? null
-      : [STATUS[info.status] ?? info.status, info.durationMs === null ? '' : duration(info.durationMs)].join(' ').trim()
+      : [t().status[info.status] ?? info.status, info.durationMs === null ? '' : duration(info.durationMs)].join(' ').trim()
   return (
     <Box flexDirection="column" marginTop={1}>
       <Box>
@@ -301,7 +331,7 @@ const card = async ($: EngineInterface, e: Drawn, report: string, name: string |
           </Text>
         )}
         <Box marginLeft={2} flexShrink={0}>
-          <Text dimColor>{`${isOpen ? '⌄' : '›'} 回報`}</Text>
+          <Text dimColor>{`${isOpen ? '⌄' : '›'} ${t().report}`}</Text>
         </Box>
       </Box>
       {isOpen && (
@@ -313,7 +343,12 @@ const card = async ($: EngineInterface, e: Drawn, report: string, name: string |
   )
 }
 
-export const register: Register = on => {
+// 一輪進行中由你送進來的訊息（輸入框、手機或瀏覽器的 Remote Control、SDK）；其他的是 subagent 與背景工作的。
+const YOURS = ['composer', 'bridge', 'sdk']
+
+export const register: Register = (on, options) => {
+  setLanguage(options.language)
+
   // 重新載入 mod（/reload-plugins）時輪次表還在，照它把各列畫法補回來；還在進行的那一輪接著計時。
   // 新 session 的表是空的。各列畫法也還在，只寫和新版算出來不一樣的，長對話才不會整個重寫一遍。
   on('session.start', async ($, e, next) => {
@@ -331,6 +366,17 @@ export const register: Register = on => {
       await startTicking($)
     }
     return next(e)
+  })
+
+  // --resume 時在 session.start 之前、/resume 與 /branch 時在換成新 session 之後，引擎把存著的輪次一份一份寫回來。
+  on('state.set', { plugin: 'tidy', key: 'kept' }, async ($, e, next) => {
+    const isBack = next.origin.plugin === 'engine'
+    const done = await next(e)
+    const turn = e.value
+    if (isBack && isEndedTurn(turn)) {
+      void inOrder(() => restore($, turn)).catch(() => undefined)
+    }
+    return done
   })
 
   // 輪次表只記主對話；subagent 的輪次與列都帶 agentId。subagent 開始時也會有 turn.start，記進來會把主對話
@@ -369,7 +415,7 @@ export const register: Register = on => {
   on('session.append', async ($, e, next) => {
     if (e.agentId === undefined) {
       const at = await $.clock.now()
-      await record($, turn => (e.door === 'delivery' ? addNote(turn, e.uuid, at) : addRow(turn, e.uuid, e.message.type, e.message.content, at)))
+      await record($, turn => (e.door === 'delivery' ? addNote(turn, e.uuid, at, YOURS.includes(e.origin.kind) ? 'said' : 'note') : addRow(turn, e.uuid, e.message.type, e.message.content, at)))
       if (e.message.type !== 'assistant') {
         await noteAgents($, e.uuid, e.message.content)
       }
@@ -488,7 +534,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Box>
           <Text dimColor>{`⌄ ${fit(at.label, e.props.bodyColumns - 12)} · `}</Text>
-          <Button key="unstick" label="⌃ 收起" plain dimColor onPress={() => unstick($, at)} />
+          <Button key="unstick" label={`⌃ ${t().collapse}`} plain dimColor onPress={() => unstick($, at)} />
         </Box>
         {below}
       </Box>

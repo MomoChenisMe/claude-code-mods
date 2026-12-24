@@ -1,12 +1,16 @@
 // 一輪裡依序出現的列：模型寫的一段文字、畫在畫面上的思考內容（列 id 與內文指紋）、一次工具呼叫（tool_use id），
-// 或一輪進行中送進來的訊息（subagent 的回報、背景工作完成的通知；列 id）。
+// 一輪進行中送進來的訊息（note：subagent 的回報、背景工作完成的通知；列 id），或你在這時插的話（said）。
 // key 是 null：記下時還沒有內文。舊版記下的列沒有 key。agents：這次呼叫的工具全是 Agent；ask：全是問你的
-// 工具（AskUserQuestion、ExitPlanMode）。errors：出錯的呼叫數。at：記下的時間（epoch 毫秒），舊版記下的列沒有。
+// 工具（AskUserQuestion、ExitPlanMode），answeredAt 是你回答的時間。errors：出錯的呼叫數。did：每個呼叫的類別，
+// 讀檔與改檔後面接路徑的指紋。at：記下的時間（epoch 毫秒）。舊版記下的列沒有 did、at。
 export type Row =
   | { kind: 'text'; id: string; key?: string | null; at?: number }
   | { kind: 'thought'; id: string; key: string; at?: number }
-  | { kind: 'tools'; ids: string[]; agents?: true; ask?: true; errors?: number; at?: number }
-  | { kind: 'note'; id: string; at?: number }
+  | { kind: 'tools'; ids: string[]; did?: string[]; agents?: true; ask?: true; answeredAt?: number; errors?: number; at?: number }
+  | { kind: 'note' | 'said'; id: string; at?: number }
+
+// 一次工具呼叫的類別：標頭上「讀 5 檔 · 執行 3 次」照它數。
+export type Did = 'read' | 'edit' | 'run' | 'search' | 'web' | 'agent' | 'other'
 
 // 一個正在跑的工具呼叫，與它在標頭上的說明（「讀取 register.tsx」）。
 export type Step = { id: string; label: string }
@@ -41,11 +45,13 @@ export type Agent = { type: string; description: string; status: string | null; 
 declare module 'claude-code' {
   interface PluginState {
     // turns 是做完的輪次，current 是進行中的那一輪（沒有是 null）：每記一列只重寫 current。
+    // kept 是跟著對話存的那一份，每輪一份（以輪次的 id 取）：--resume、/branch 之後引擎寫回來，再併回 turns。
     // view 每列一份，各列只讀自己那份：新增一列時只有變了的列重畫。null 是不在輪次表裡的列。
     // sender（送來回報的 subagent id）以回報列的 id、agent 以 subagent 的 id 各一份。
     tidy: {
       turns: Turn[]
       current: Turn | null
+      kept: StateFamily<Turn | null>
       expanded: string[]
       view: StateFamily<View | null>
       sender: StateFamily<string | null>
