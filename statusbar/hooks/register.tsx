@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Settings, SettingsSource } from 'claude-code'
 
 import type { Armed, RateLimit, Usage } from '../types'
 
@@ -39,11 +39,51 @@ const WIDE_COLUMNS = 85
 
 const capitalized = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`
 
-// claude-opus-5-5 → Opus 5.5。日期、`[1m]` 與雲端供應商的前後綴（us.anthropic.…-v1:0、…@20250929）都不寫；
-// 認不出來的 id 照原樣。
-export const modelName = (id: string) => {
+// claude-opus-5-5 → 家族 opus、版本 5 與 5。日期、`[1m]` 與雲端供應商的前後綴（us.anthropic.…-v1:0、
+// …@20250929）都不算；認不出來的 id 回 null。
+const parseModel = (id: string) => {
   const m = id.match(/claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/)
-  return m === null ? capitalized(id) : `${capitalized(m[1]!)} ${[m[2], m[3]].filter(Boolean).join('.')}`
+  return m === null ? null : { family: m[1]!, major: Number(m[2]), minor: m[3] === undefined ? undefined : Number(m[3]) }
+}
+
+// claude-opus-5-5 → Opus 5.5。認不出來的 id 照原樣。
+export const modelName = (id: string) => {
+  const m = parseModel(id)
+  return m === null ? capitalized(id) : `${capitalized(m.family)} ${m.major}${m.minor === undefined ? '' : `.${m.minor}`}`
+}
+
+// 沒有存過 effort 時，這個模型的預設值；null 是不能調 effort 的模型，認不出來的模型是 undefined。
+// 這幾個版本以後的模型預設 medium，而且不理會使用者設定最上層的 effortLevel。
+const OWN_LEVEL_SINCE: Record<string, [major: number, minor: number]> = { opus: [5, 5], sonnet: [5, 5], haiku: [5, 5], fable: [5, 2] }
+const EFFORT_SINCE: Record<string, [major: number, minor: number]> = { opus: [4, 6], sonnet: [4, 6], haiku: [5, 5], fable: [0, 0] }
+
+const isSince = (id: string, since: Record<string, [major: number, minor: number]>) => {
+  const m = parseModel(id)
+  const from = m === null ? undefined : since[m.family]
+  return m !== null && from !== undefined && (m.major > from[0] || (m.major === from[0] && (m.minor ?? 0) >= from[1]))
+}
+
+const defaultEffort = (id: string) => {
+  const m = parseModel(id)
+  if (m === null || EFFORT_SINCE[m.family] === undefined) return undefined
+  if (!isSince(id, EFFORT_SINCE)) return null
+  if (isSince(id, OWN_LEVEL_SINCE)) return 'medium'
+  return m.family === 'opus' && m.major === 4 && m.minor === 7 ? 'xhigh' : 'high'
+}
+
+// 模型在設定裡的 effort，和 Claude Code 自己挑的一樣：由優先順序最高、有寫到這個模型的設定檔決定，同一個檔裡
+// `modelSettings` 的那一筆先於最上層的 `effortLevel`；都沒寫就是模型的預設值。layers 由高到低。
+export const savedEffort = (layers: readonly { source: SettingsSource; settings: Settings }[], model: string) => {
+  const fallback = defaultEffort(model)
+  if (fallback === null) return null
+  for (const { source, settings } of layers) {
+    const saved = Object.entries((settings.modelSettings ?? {}) as Record<string, { effortLevel?: unknown }>).find(
+      ([id, one]) => modelName(id) === modelName(model) && typeof one?.effortLevel === 'string',
+    )?.[1].effortLevel
+    const level = saved ?? (source === 'user' && isSince(model, OWN_LEVEL_SINCE) ? undefined : settings.effortLevel)
+    if (typeof level === 'string') return level
+  }
+  return fallback
 }
 
 // <50 綠、<75 黃、<90 橘、其餘紅。
@@ -68,9 +108,13 @@ const dayHhmm = (d: Date) => `${DAYS[d.getDay()]} ${hhmm(d)}`
 const rowText = (content: readonly { type: string; [field: string]: unknown }[]) =>
   content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('\n')
 
-// `/effort`、`/model` 輸出列帶來的變動；其他列回 null。
+// `/effort`、`/model` 輸出列帶來的變動；其他列回 null。effort 是這次選的等級（`/model` 選單裡也能拉 effort：
+// 「Set model to `Haiku 5.5` … with `medium` effort」）；'auto' 是清掉選過的；只換模型時是 undefined。
 export const pickerChange = (text: string) => {
-  const effort = text.match(/Set effort level to (\w+)/)?.[1]
+  if (/Effort (level )?set to auto|Cleared effort/.test(text)) {
+    return { effort: 'auto' }
+  }
+  const effort = (text.match(/Set effort level to (\w+)/) ?? text.match(/Set model to .* with `?(\w+)`? effort/))?.[1]
   return effort !== undefined || text.includes('Set model to') ? { effort } : null
 }
 
@@ -177,20 +221,39 @@ const disarmLater = async ($: EngineInterface, command: Armed['command'], at: nu
   await update($, armed, a => (a?.command === command && a.at === at ? null : a))
 }
 
-// 引擎最近一次用的 effort（null 是這個模型沒有 effort）；還不知道是 undefined。`/clear`、`/branch` 之後
-// session 換了、實際的 effort 沒變，不該退回 settings.json 的值。
-let lastEffort: string | null | undefined
+// 這個行程裡用 `/effort` 或 `/model` 選過的 effort；沒選過是 undefined。選過的會一直沿用，換模型也一樣。
+let picked: string | undefined
+// 最近一次知道的模型與它實際的 effort（null 是沒有 effort 的模型）；isSaved：那就是這個模型在設定裡的值。
+// `/clear`、`/branch` 之後 session 換了、實際的 effort 沒變，不該重讀設定；別的 session 改了設定，這裡也不變。
+let last: { model: string; effort: string | null; isSaved: boolean } | undefined
 
-// 不等第一輪對話，先把模型、effort 與用量讀進來；還不知道 effort 時用設定的。`/resume` 接回的對話帶著它最後一次
+const readSavedEffort = async ($: EngineInterface, model: string) => {
+  const sources = ['policy', 'flag', 'local', 'project', 'user'] as const
+  const layers = await Promise.all(sources.map(async source => ({ source, settings: await $.settings.read({ source }) })))
+  return savedEffort(layers, model)
+}
+
+// 用 model 時實際的 effort，並記成最近一次知道的。沒選過時，換模型就換成新模型存的值；但上一次用的不是存的值，
+// 就是還有別的在決定（`--effort`、CLAUDE_CODE_EFFORT_LEVEL、手機上選的），換模型也沿用。
+const effortOn = async ($: EngineInterface, model: string): Promise<string | null> => {
+  const saved = await readSavedEffort($, model)
+  if (saved === null) {
+    last = { model, effort: null, isSaved: true }
+  } else if (picked !== undefined) {
+    last = { model, effort: picked, isSaved: false }
+  } else if (last === undefined || (last.model !== model && last.isSaved)) {
+    last = { model, effort: saved ?? null, isSaved: true }
+  } else {
+    last = { ...last, model }
+  }
+  return last.effort
+}
+
+// 不等第一輪對話，先把模型、effort 與用量讀進來。`/resume` 接回的對話帶著它最後一次
 // 回覆的 token 數（contextTokens），ctx 照它算；這時引擎的值還是換過去之前那段對話的。
 const refresh = async ($: EngineInterface, contextTokens?: number) => {
-  const [model, measured, settings] = await Promise.all([
-    $.session.model(),
-    $.session.usage(),
-    $.settings.read(),
-  ])
-  const configured = typeof settings.effortLevel === 'string' ? settings.effortLevel : null
-  const effort = lastEffort === undefined ? configured : lastEffort
+  const [model, measured] = await Promise.all([$.session.model(), $.session.usage()])
+  const effort = await effortOn($, model)
   const window = measured.context.window
   const percent = contextTokens === undefined ? measured.context.percent : Math.min(100, Math.round((contextTokens / window) * 100))
   await update($, usage, u => ({
@@ -375,7 +438,10 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       const effort = e.effort === undefined ? null : String(e.effort)
-      lastEffort = effort
+      if (last?.model !== e.model || last.effort !== effort) {
+        const saved = await readSavedEffort($, e.model)
+        last = { model: e.model, effort, isSaved: saved === undefined || saved === effort }
+      }
       await update($, usage, u => ({ ...u, model: e.model, effort }))
     }
 
@@ -384,15 +450,22 @@ export const register: Register = (on, options) => {
 
   // `/effort`、`/model` 不送模型請求，turn.step 看不到；它們的 command.run 又在
   // 選單一打開就結束。選單關掉後留下的輸出列（`Set effort level to max (this
-  // session only): ...`、`Set model to ...`）會記進對話，從這裡讀。只看 door
+  // session only): ...`、`Set model to ...`）會記進對話，從這裡讀。只換模型時輸出沒寫 effort，
+  // 自己算出新模型會用哪個。只看 door
   // `command`，模型與使用者自己打的同一句話不算。
   on('session.append', { door: 'command' }, async ($, e, next) => {
     const kept = await next(e)
     const change = pickerChange(rowText(e.message.content))
     if (change !== null) {
       const model = await $.session.model()
-      lastEffort = change.effort ?? lastEffort
-      await update($, usage, u => ({ ...u, model, effort: change.effort ?? u.effort }))
+      if (change.effort === 'auto') {
+        picked = undefined
+        last = undefined
+      } else {
+        picked = change.effort ?? picked
+      }
+      const effort = await effortOn($, model)
+      await update($, usage, u => ({ ...u, model, effort }))
     }
 
     return kept

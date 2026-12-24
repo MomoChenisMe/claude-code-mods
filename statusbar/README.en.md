@@ -12,7 +12,7 @@ It adds two status rows under the Claude Code prompt (three in a narrow terminal
  xhigh ▾      7d  ▰▰▰▰▱▱▱▱▱▱  35%  ↻Sun 05:00   Fable ▰▱▱▱▱▱▱▱  17%  ↻Sun 05:00
 ```
 
-- **Model and effort**: pills. The model pill is gray. The effort pill has the color of its level: low green, medium yellow, high orange, xhigh and max red. A press on the ▾ after a pill does what `/model` or `/effort` typed in the prompt does: it opens the picker. The pills change at once after a pick.
+- **Model and effort**: pills. The model pill is gray. The effort pill has the color of its level: low green, medium yellow, high orange, xhigh and max red. A press on the ▾ after a pill does what `/model` or `/effort` typed in the prompt does: it opens the picker. The pills change at once after a pick. When the model changes, the effort follows the same rule as Claude Code: if you picked an effort in this session (with `/effort`, or the slider in the `/model` menu), it stays; if not, it changes to the level saved for the new model.
 - **ctx**: how much of the context window the conversation uses. After a session starts, after `/clear` and after a compact, Claude Code has no figure until the model's first reply. Until then, the pill shows a local estimate: what the system prompt, the tools, the memory files and the conversation already use. The estimate sends no request and makes no model call. After the reply, the pill shows the real figure. A conversation brought back with `/resume` shows the real figure from its last reply. Four buttons follow the percentage after one space. When the mouse is on a button, a label with its name shows next to it in inverted colors; the label covers the place of the 5h column until the mouse moves away:
   - `↓` does what `/compact` typed in the prompt does; while the model replies, it waits for the turn to end.
   - `→` does what typing `繼續工作` ("continue working" in Chinese) and Enter in the prompt does, on one press; while the model replies, it waits for the turn to end.
@@ -69,9 +69,8 @@ It is not the `statusLine` setting in settings.json, and the two can show togeth
 - ▾ is a small glyph next to a pill, not the pill: a mod button cannot set its text color, so a white-text pill can only be text.
 - Claude Code does not tell mods the Fable usage or whether the plan has a 5-hour limit, so statusbar runs `claude -p /usage` in the background to read them: once when the session starts, then at most once every 5 minutes. Each run takes about 2 to 4 seconds (more than 30 seconds on a busy computer) and makes no model call. If a run fails, the last number stays and statusbar can try again after 1 minute. Thus the Fable number is usually at most 5 minutes old.
 - statusbar keeps whether the plan has a 5-hour limit. In the next session, it draws the same way before `/usage` is read. After a plan change, it takes up to 5 minutes to follow.
-- Before the first message of a session, the effort pill shows `effortLevel` from settings.json. If you start with another model (`--model`), the real effort can be different. The pill is correct after the first message.
-- After `/model`, the model name changes at once. The `/model` output has no effort, so the effort pill changes when you send the next message.
-- The effort comes from the English output of `/effort`, `Set effort level to …`. If Claude Code changes this text, the effort pill changes when you send the next message.
+- Before the first message of a session, statusbar works out the effort from the settings: the level for this model in `modelSettings`, then `effortLevel`, then the model's default. If you start with `--effort` or `CLAUDE_CODE_EFFORT_LEVEL`, or if a cap such as `maxEffortLevel` lowers the effort, the pill is correct after the first message.
+- The effort that you pick comes from the English output of `/effort` and `/model` (`Set effort level to …`, `Set model to … with … effort`). If Claude Code changes this text, the effort pill changes when you send the next message.
 
 ## Development
 

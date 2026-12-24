@@ -12,6 +12,7 @@ import {
   pillColor,
   planHasFiveHour,
   readableUsage,
+  savedEffort,
   sessionUsage,
 } from '../hooks/register'
 import type { RateLimit } from '../types'
@@ -717,8 +718,6 @@ test('按了 ↓ 之後改按 ×：換成等 × 確認，兩個指令都不送�
   expect(ran).toEqual([])
 })
 
-// `claude plugin test` 無法在 session.append 底下墊替身，所以只單獨測解析；
-// 其他列由 hook 的 door 篩選擋掉。
 test('從 /effort、/model 的輸出列讀出變動', () => {
   const stdout = (text: string) => `<local-command-stdout>${text}</local-command-stdout>`
 
@@ -731,5 +730,84 @@ test('從 /effort、/model 的輸出列讀出變動', () => {
   expect(pickerChange(stdout('Set model to `Fable 5.1` and saved as your default for new sessions'))).toEqual({
     effort: undefined,
   })
+  // 在 /model 選單裡拉 effort。
+  expect(pickerChange(stdout('Set model to `Haiku 5.5` for this session only with `medium` effort'))).toEqual({
+    effort: 'medium',
+  })
+  expect(pickerChange(stdout('Effort level set to auto'))).toEqual({ effort: 'auto' })
   expect(pickerChange(stdout('Compacted the conversation'))).toBeNull()
+})
+
+test('設定裡的 effort：每個模型各存一份，由優先順序最高、有寫到的設定檔決定', () => {
+  const user = (settings: Record<string, unknown>) => [{ source: 'user' as const, settings }]
+  const mine = user({ effortLevel: 'xhigh', modelSettings: { 'claude-fable-5-2': { effortLevel: 'high' }, 'claude-opus-5': { effortLevel: 'low' } } })
+  expect(savedEffort(mine, 'claude-fable-5-2')).toBe('high')
+  expect(savedEffort(mine, 'us.anthropic.claude-fable-5-2[1m]')).toBe('high')
+  expect(savedEffort(mine, 'claude-opus-5')).toBe('low')
+  // 新模型不理會使用者設定最上層的 effortLevel，沒存過就是 medium；舊模型照它。
+  expect(savedEffort(mine, 'claude-opus-5-6')).toBe('medium')
+  expect(savedEffort(mine, 'claude-opus-4-8')).toBe('xhigh')
+  // 專案設定最上層的 effortLevel 對新模型也有效，而且先於使用者設定。
+  expect(savedEffort([{ source: 'project', settings: { effortLevel: 'low' } }, ...mine], 'claude-fable-5-2')).toBe('low')
+  // 都沒寫：模型的預設值。不能調 effort 的模型是 null，認不出來的是 undefined。
+  expect(savedEffort([], 'claude-opus-4-7')).toBe('xhigh')
+  expect(savedEffort([], 'claude-sonnet-5')).toBe('high')
+  expect(savedEffort(mine, 'claude-haiku-4-5-20251001')).toBeNull()
+  expect(savedEffort([], 'team-prod')).toBeUndefined()
+})
+
+// 換模型時的引擎替身：目前的模型，與使用者設定裡各模型存的 effort。
+const switching = (on: On) => {
+  const now = { model: 'claude-fable-5-2' }
+  mock.session(on)
+  on('session.model', () => ({ value: now.model }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
+  on('settings.read', ($, e) => ({
+    value:
+      e.source === 'user'
+        ? { effortLevel: 'low', modelSettings: { 'claude-fable-5-2': { effortLevel: 'high' }, 'claude-opus-5-6': { effortLevel: 'xhigh' } } }
+        : {},
+  }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('ui.render', { component: 'PromptHint' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text dimColor>{e.props.hint}</Text>
+  })
+  return now
+}
+let printed = 0
+const print = ($: Engine, line: string) =>
+  $.session.append({
+    uuid: `00000000-0000-4000-8000-${String(++printed).padStart(12, '0')}`,
+    door: 'command',
+    origin: { kind: 'unclassified' },
+    message: { type: 'user', role: 'user', content: [{ type: 'text', text: `<local-command-stdout>${line}</local-command-stdout>` }] },
+  } as never)
+
+test('開場與換模型時，effort 是那個模型在設定裡存的值', async ($, on) => {
+  const now = switching(on)
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: false })
+  const ui = await $.ui.mount({ plugin: 'statusbar', surface: 'terminal', ...HINT })
+  expect(await ui.find({ type: 'Text', text: ' high ' })).toBeDefined()
+
+  now.model = 'claude-opus-5-6'
+  await print($, 'Set model to `Opus 5.6` and saved as your default for new sessions')
+  expect(await ui.find({ type: 'Text', text: ' Opus 5.6 ' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' xhigh ' })).toBeDefined()
+})
+
+test('用 /effort 選過之後，換模型沿用選的值；在 /model 裡拉的也算', async ($, on) => {
+  const now = switching(on)
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: false })
+  const ui = await $.ui.mount({ plugin: 'statusbar', surface: 'terminal', ...HINT })
+  await print($, 'Set effort level to high (saved as your default for new sessions): Comprehensive')
+  now.model = 'claude-opus-5-6'
+  await print($, 'Set model to `Opus 5.6` and saved as your default for new sessions')
+  expect(await ui.find({ type: 'Text', text: ' high ' })).toBeDefined()
+
+  await print($, 'Set model to `Opus 5.6` for this session only with `max` effort')
+  expect(await ui.find({ type: 'Text', text: ' max ' })).toBeDefined()
+  // 清掉選過的，回到存的值。
+  await print($, 'Effort level set to auto')
+  expect(await ui.find({ type: 'Text', text: ' xhigh ' })).toBeDefined()
 })

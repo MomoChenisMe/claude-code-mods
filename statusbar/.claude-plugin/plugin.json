@@ -1,6 +1,6 @@
 {
   "name": "statusbar",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Status rows under the Claude Code prompt: model and effort pills, and context, 7-day, Fable and (on plans that have one) 5-hour usage bars",
   "author": { "name": "MomoChen" },
   "homepage": "https://github.com/MomoChenisMe/claude-code-mods/tree/main/statusbar",

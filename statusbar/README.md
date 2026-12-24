@@ -12,7 +12,7 @@
  xhigh ▾      7d  ▰▰▰▰▱▱▱▱▱▱  35%  ↻Sun 05:00   Fable ▰▱▱▱▱▱▱▱  17%  ↻Sun 05:00
 ```
 
-- **模型、effort**：膠囊樣式，模型是灰底。effort 依等級上色：low 綠、medium 黃、high 橘、xhigh 和 max 紅。按膠囊右邊的 ▾ 等於送出 `/model`、`/effort`，直接打開切換選單；切換後膠囊立刻跟著變。
+- **模型、effort**：膠囊樣式，模型是灰底。effort 依等級上色：low 綠、medium 黃、high 橘、xhigh 和 max 紅。按膠囊右邊的 ▾ 等於送出 `/model`、`/effort`，直接打開切換選單；切換後膠囊立刻跟著變。換模型時的 effort 和 Claude Code 用同一個規則：這個 session 裡選過 effort（`/effort`，或 `/model` 選單裡的滑桿）就沿用選的，沒選過就換成那個模型在設定裡存的值。
 - **ctx**：這段對話用掉多少上下文視窗。開 session、`/clear` 或 compact 之後、模型第一次回覆之前，Claude Code 還沒有這個數字，這時顯示本機估算值（系統提示、工具、記憶檔與對話已經佔掉的量；不發請求、不呼叫模型），回覆後換成實際值。`/resume` 接回的對話顯示它最後一次回覆時的實際值。百分比右邊空一格是四顆鈕。滑鼠移到鈕上，旁邊會浮出反白的名稱標籤，暫時蓋在 5h 那一欄的位置，移開就消失：
   - `↓` 等於在輸入框送出 `/compact`；模型正在回覆時，會排隊等這一輪結束再壓縮。
   - `→` 等於在輸入框打「繼續工作」再按 Enter，按一次就送出；模型正在回覆時，會等這一輪結束再送出。
@@ -69,9 +69,8 @@
 - ▾ 是膠囊旁的小符號，不是整顆膠囊：mod 的按鈕不能設定字的顏色，白字膠囊只能是文字。
 - Claude Code 沒有把 Fable 的用量、方案有沒有 5 小時額度交給 mod，所以 statusbar 在背景跑 `claude -p /usage` 讀出來：開 session 時一次，之後最多每 5 分鐘一次，每次約 2～4 秒（電腦很忙時可能超過 30 秒）、不呼叫模型。沒讀到時沿用上次的數字，1 分鐘後可以再試。Fable 數字因此通常最多落後 5 分鐘。
 - 方案有沒有 5 小時額度，statusbar 會記下來，下次開 session 時 `/usage` 還沒讀完也照上次的畫。換方案後，最多 5 分鐘跟上。
-- 開 session 到第一次送出訊息之前，effort 顯示 settings.json 的 `effortLevel`。用 `--model` 換成別的模型時，實際的 effort 可能不同，送出第一則訊息後就會更正。
-- 切換 `/model` 後，模型名稱立刻變；但 `/model` 的輸出不含 effort，所以 effort 要等下一次送出訊息才更新。
-- effort 是從 `/effort` 的英文輸出 `Set effort level to …` 讀出來的。Claude Code 改了這句話時，effort 一樣會在下一次送出訊息時更新。
+- 開 session 到第一次送出訊息之前，effort 照設定推算：`modelSettings` 裡這個模型的值、`effortLevel`，都沒有就是模型的預設值。用 `--effort` 或 `CLAUDE_CODE_EFFORT_LEVEL` 開場，或 effort 被 `maxEffortLevel` 這類上限壓低時，送出第一則訊息後才會更正。
+- 選過的 effort 是從 `/effort`、`/model` 的英文輸出（`Set effort level to …`、`Set model to … with … effort`）讀出來的。Claude Code 改了這些字時，effort 會在下一次送出訊息時更新。
 
 ## 開發
 
